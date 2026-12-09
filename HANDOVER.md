@@ -9,8 +9,8 @@
 | 项 | 值 |
 |---|---|
 | 本地路径 | `~/Documents/GitHub/canada-gov-jobs` |
-| 仓库 | 待建（推送后填） |
-| 线上地址 | 待建（Pages 开启后填） |
+| 仓库 | https://github.com/gszy84858-bit/canada-gov-jobs （公开） |
+| 线上地址 | https://gszy84858-bit.github.io/canada-gov-jobs/ |
 | 定时任务 | 每天 11:00 UTC = 多伦多 6-7 点，实际常晚几小时，属正常 |
 | 数据源 | 2 个官方开放数据集（CKAN API），非网页爬取 |
 | 当前规模 | 352 条（联邦 191 + 省市 161），每天波动 |
@@ -57,11 +57,14 @@ open docs/index.html
 - **安省 gojobs 有 Radware 验证码墙**，不要爬，走开放数据。
 - **AI 标签失败会静默降级**：`match_tags` 为空时页面只是没解读，不报错。判断成功看 CI 摘要的「有 AI 标签」条数。
 
-## 6. 待办
+## 6. 状态与待办
 
-- [ ] 推送到 GitHub，开 Pages，填线上地址
-- [ ] 配置 `GEMINI_API_KEY` 到 GitHub Secrets（Actions → Secrets → Actions）
-- [ ] 首次 CI 跑完核 `meta.json` 的 `built_at`
+已完成（2026-12-08）：仓库推送、Pages 开启、CI 全流程跑通、线上 352 条、HTTP 200。
+线上 `meta.json`：`built_at=2026-12-08T23:24:01`、`count=352`、`with_ai_tags=0`。
+
+待办：
+
+- [ ] 配置 `GEMINI_API_KEY` 到 GitHub Secrets（Actions → Secrets and variables → Actions → New repository secret），然后手动 Run workflow；本地环境没找到 key
+- [ ] 核 `with_ai_tags` > 0，否则看 CI 摘要里的 Gemini 报错
 - [ ] 抽 5 条点官方链接，确认落到具体职位页
-- [ ] 看 `with_ai_tags` 是否 > 0，无则查 Gemini 日志
 - [ ] 验证流量后再决定是否扩市级源（多伦多 21 条，SuccessFactors JS 渲染，抓取成本高）
