@@ -13,6 +13,8 @@ Python 三引号模板里的 JS 换行用 String.fromCharCode(10)，不要写 \n
 import json
 import os
 import re
+import struct
+import zlib
 from datetime import datetime
 from html import escape
 
@@ -229,13 +231,115 @@ def card(j, idx):
     )
 
 
+# ---------------------------------------------------------------- PWA（零依赖手绘图标）
+# 用 zlib/struct 直接编码 PNG，不引入 Pillow。深蓝底 + 白色放大镜 + 三横线，
+# 主屏图标在 48px 下也能辨认。
+def _png_chunk(tag, data):
+    return (struct.pack(">I", len(data)) + tag + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+
+
+def _pixel(x, y, n):
+    """返回 RGBA；n 为边长，坐标按 n 归一化。"""
+    bg = (31, 58, 95)        # #1f3a5f 主题蓝
+    white = (255, 255, 255)
+    u, v = x / n, y / n
+    # 放大镜：圆心 (0.42,0.40) 半径 0.20，环宽 0.032；手柄到 (0.80,0.78)
+    cx, cy, r, ring = 0.42, 0.40, 0.20, 0.030
+    d = ((u - cx) ** 2 + (v - cy) ** 2) ** 0.5
+    if abs(d - r) < ring:
+        return white + (255,)
+    # 手柄：沿 45° 方向，宽 0.045
+    if u > cx + r * 0.6 and v > cy + r * 0.6 and abs((v - cy) - (u - cx)) < 0.045:
+        t = ((u - cx) + (v - cy)) / 2
+        if t < 0.56:
+            return white + (255,)
+    # 镜内三条横线（列表意象）
+    if 0.30 < u < 0.54:
+        for ly in (0.345, 0.40, 0.455):
+            if abs(v - ly) < 0.014:
+                return white + (255,)
+    return bg + (255,)
+
+
+def make_icon(n):
+    raw = bytearray()
+    for y in range(n):
+        raw.append(0)  # filter type 0
+        for x in range(n):
+            raw.extend(_pixel(x, y, n))
+    ihdr = struct.pack(">IIBBBBB", n, n, 8, 6, 0, 0, 0)  # RGBA
+    return (b"\x89PNG\r\n\x1a\n"
+            + _png_chunk(b"IHDR", ihdr)
+            + _png_chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+            + _png_chunk(b"IEND", b""))
+
+
+MANIFEST_TPL = {
+    "name": "加拿大政府职位库",
+    "short_name": "政府职位",
+    "description": "联邦与省市加拿大政府职位中文索引，每日更新，支持搜索、筛选与匹配。",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "orientation": "portrait",
+    "background_color": "#f7f6f3",
+    "theme_color": "#1f3a5f",
+    "lang": "zh-CN",
+    "icons": [
+        {"src": "./icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable"},
+        {"src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
+    ],
+}
+
+# Service Worker：app shell 预缓存 + 离线可用。__VER__ 由构建时间戳替换，
+# 保证每次构建 sw.js 字节变化、浏览器能收到更新。
+SW_TPL = """const CACHE='govjobs-__VER__';
+const SHELL=['./','./index.html','./manifest.json','./icon-192.png','./icon-512.png'];
+self.addEventListener('install',function(e){
+  e.waitUntil(caches.open(CACHE).then(function(c){return c.addAll(SHELL)}).then(function(){return self.skipWaiting()}));
+});
+self.addEventListener('activate',function(e){
+  e.waitUntil(caches.keys().then(function(ks){
+    return Promise.all(ks.filter(function(k){return k!==CACHE}).map(function(k){return caches.delete(k)}));
+  }).then(function(){return self.clients.claim()}));
+});
+self.addEventListener('fetch',function(e){
+  var req=e.request;
+  if(req.method!=='GET')return;
+  var url=new URL(req.url);
+  if(url.origin!==self.location.origin)return;
+  if(req.mode==='navigate'){
+    e.respondWith(fetch(req).then(function(r){
+      var cp=r.clone();
+      caches.open(CACHE).then(function(c){c.put('./index.html',cp)});
+      return r;
+    }).catch(function(){return caches.match('./index.html')}));
+    return;
+  }
+  e.respondWith(caches.match(req).then(function(hit){
+    return hit||fetch(req).then(function(r){
+      var cp=r.clone();
+      caches.open(CACHE).then(function(c){c.put(req,cp)});
+      return r;
+    });
+  }));
+});
+"""
+
+
 HTML_TPL = """<!DOCTYPE html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#1f3a5f">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="加拿大政府职位">
+<meta name="apple-mobile-web-app-title" content="政府职位">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="description" content="加拿大联邦与省市职位中文索引，每日更新，支持搜索、筛选与匹配。">
+<link rel="manifest" href="./manifest.json">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<link rel="icon" href="./icon-192.png" type="image/png">
 <title>加拿大政府职位库 · 搜索与匹配</title>
 <style>
 :root{--bg:#f7f6f3;--card:#fff;--fg:#1c1c1a;--mut:#6b6a66;--line:#e4e2dc;
@@ -254,7 +358,13 @@ color:#1c1c1a;outline:none;font-family:inherit}
 .bar .btn{flex:0 0 auto;color:#fff;background:transparent;border:1px solid rgba(255,255,255,.55);
 border-radius:6px;padding:4px 9px;font-size:12px;white-space:nowrap}
 .bar .btn.on{background:#fff;color:#1f3a5f}
+.bar .btn.inst{display:none;border-color:#8ab4e0;background:rgba(138,180,224,.2)}
 .wrap{max-width:760px;margin:0 auto;padding:16px 16px 70px;overflow-x:hidden}
+#tip{display:none;position:fixed;left:12px;right:12px;bottom:12px;z-index:60;
+background:#1f3a5f;color:#fff;border-radius:10px;padding:12px 14px;font-size:13px;
+line-height:1.6;box-shadow:0 6px 24px rgba(0,0,0,.3)}
+#tip b{color:#ffd479}
+#tip .x{float:right;cursor:pointer;opacity:.7;margin-left:10px;font-size:16px;line-height:1}
 h1{font-size:21px;margin:4px 0 6px}
 .sub{color:var(--mut);font-size:13px;margin-bottom:14px;line-height:1.7}
 .panel{display:none;margin:10px 0;padding:12px;background:var(--card);
@@ -335,7 +445,9 @@ border-top:1px solid var(--line);padding-top:12px}
  <input type="search" id="q" placeholder="搜索职位 / 机构 / 代码" autocomplete="off">
  <button class="btn" id="bFilter">筛选</button>
  <button class="btn" id="bMatch">匹配</button>
+ <button class="btn inst" id="bInstall">安装</button>
 </div>
+<div id="tip"><span class="x" id="tipX">✕</span><span id="tipText"></span></div>
 <div class="wrap">
 <h1>加拿大政府职位库</h1>
 <div class="sub">共 __COUNT__ 个职位 · 联邦 __FED__ · 省市 __PROV__ · __DATE__ 更新<br>
@@ -483,6 +595,39 @@ $('#bClear').onclick=function(){
   state.match=false;render();
 };
 render();
+
+// PWA：Service Worker 注册 + 安装到主屏引导
+if('serviceWorker' in navigator){
+  navigator.serviceWorker.register('./sw.js').catch(function(){});
+}
+var deferredPrompt=null;
+window.addEventListener('beforeinstallprompt',function(e){
+  e.preventDefault(); deferredPrompt=e;
+  var b=$('#bInstall'); if(b) b.style.display='inline-block';
+});
+var isStandalone=window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone===true;
+if(!isStandalone){
+  var ios=/iPad|iPhone|iPod/.test(navigator.userAgent);
+  if(ios&&window.navigator.standalone!==true){
+    // iOS 无 beforeinstallprompt，只能引导用户走 Safari「分享 → 添加到主屏幕」
+    try{
+      if(!localStorage.getItem('govjobs-tip-seen')){
+        $('#tipText').innerHTML='装到主屏：点底部 <b>分享</b> 按钮 → <b>添加到主屏幕</b>'+String.fromCharCode(10)+'下次从桌面图标打开，全屏、不经过微信。';
+        $('#tip').style.display='block';
+        localStorage.setItem('govjobs-tip-seen','1');
+      }
+    }catch(err){}
+  }
+  var bi=$('#bInstall');
+  if(bi) bi.onclick=function(){
+    if(deferredPrompt){deferredPrompt.prompt();deferredPrompt.userChoice.then(function(){deferredPrompt=null;bi.style.display='none'})}
+    else{tipShow('请用浏览器菜单里的「添加到主屏幕 / 安装应用」把他装到桌面。')}
+  };
+}
+function tipShow(msg){
+  $('#tipText').textContent=msg; $('#tip').style.display='block';
+}
+var tx=$('#tipX'); if(tx) tx.onclick=function(){$('#tip').style.display='none'};
 })();
 </script>
 </body></html>"""
@@ -531,8 +676,20 @@ def main():
         json.dump(meta, f, ensure_ascii=False, indent=1)
     with open(os.path.join(DOCS, ".nojekyll"), "w") as f:
         f.write("")
+
+    # PWA 产物：manifest、图标、Service Worker（全部由生成器产出，不进 git）
+    with open(os.path.join(DOCS, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(MANIFEST_TPL, f, ensure_ascii=False, indent=1)
+    for size in (192, 512):
+        with open(os.path.join(DOCS, "icon-%d.png" % size), "wb") as f:
+            f.write(make_icon(size))
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S")
+    with open(os.path.join(DOCS, "sw.js"), "w", encoding="utf-8") as f:
+        f.write(SW_TPL.replace("__VER__", stamp))
+
     print("生成完成: docs/index.html (%d 张卡片)" % len(jobs))
     print("  AI 标签职位:", data.get("with_ai_tags", 0))
+    print("  PWA: manifest.json + icon-192/512.png + sw.js")
 
 
 if __name__ == "__main__":
