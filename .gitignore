@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.DS_Store
+.env
+
+# 原始 CSV / 详情页 HTML 快照，每天几 MB，不入库
+raw/
+
+# docs/ 是构建产物，由 CI 重建后直接打包发布，不进仓库
+docs/
+
+# data/ 由 CI 用 Actions 缓存跨天传递，避免和本地天天抢同一个文件
+data/

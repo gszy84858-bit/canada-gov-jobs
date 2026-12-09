@@ -1,0 +1,120 @@
+name: 政府职位库 · 每日更新
+
+on:
+  schedule:
+    # 11:00 UTC = 多伦多上午 7:00（夏令时）/ 6:00（冬令时）
+    - cron: "0 11 * * *"
+  push:
+    branches: [main]
+    paths:
+      - "fetch_jobs.py"
+      - "build_site.py"
+      - "config/*.json"
+      - ".github/workflows/*.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: gov-jobs-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    env:
+      TZ: America/Toronto
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      MAX_DETAIL: "220"
+
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 准备 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 配置 Pages
+        uses: actions/configure-pages@v5
+
+      # 上一版数据从 Actions 缓存恢复（不进 git，用于比对新增/下架）
+      - name: 恢复上次数据
+        uses: actions/cache@v4
+        with:
+          path: data
+          key: govjobs-data-${{ github.run_id }}
+          restore-keys: |
+            govjobs-data-
+
+      - name: 抓取并结构化（含详情页 + AI 标签）
+        run: python3 fetch_jobs.py
+
+      - name: 构建页面
+        run: python3 build_site.py
+
+      - name: 结果摘要
+        run: |
+          python3 - <<'PY'
+          import json
+          d = json.load(open('data/jobs.json', encoding='utf-8'))
+          c = json.load(open('data/changes.json', encoding='utf-8'))
+          print("职位总数:", d['count'], d['by_source'])
+          print("有 AI 标签:", d['with_ai_tags'])
+          print("新增:", len(c['new']), "| 下架:", len(c['removed']))
+          PY
+
+      - name: 发布前自检
+        run: |
+          if grep -rq '<<<<<<<' docs || grep -rq '>>>>>>>' docs; then
+            echo "::error title=检测到冲突标记::docs/ 混入了 git 冲突标记"
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json, re, collections
+          d = json.load(open('data/jobs.json', encoding='utf-8'))
+          h = open('docs/index.html', encoding='utf-8').read()
+          ids = re.findall(r'<article class="card" id="([^"]+)"', h)
+          dup = [k for k,v in collections.Counter(ids).items() if v > 1]
+          left = set(re.findall(r'__[A-Z]+__', h))
+          assert len(ids) == d['count'], "卡片数与数据不符"
+          assert not dup, "卡片 id 重复: %s" % dup
+          assert not left, "未替换占位符: %s" % left
+          assert all(j.get('url') for j in d['jobs']), "有职位缺官方链接"
+          print("结构自检通过: %d 张卡片" % len(ids))
+          PY
+
+      # 打包必须在归档之前（归档时 rebase 冲突会把标记写进工作区）
+      - name: 打包网页
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      # 产物 API 偶发滞后，先轮询确认可见再部署（沿用补助库 11-24 修复）
+      - name: 等待 Pages 产物在 API 中可见
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 12); do
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
+                --jq '.artifacts[] | select(.name == "github-pages") | .id' | grep -q .; then
+              echo "产物已在 API 中可见（第 $i 次检查）"
+              exit 0
+            fi
+            echo "产物尚未可见，10 秒后重试（$i/12）"
+            sleep 10
+          done
+          echo "::error::产物 2 分钟内仍不可见，终止以避免 deploy-pages 误判"
+          exit 1
+
+      - name: 发布到公网
+        id: deploy
+        uses: actions/deploy-pages@v4

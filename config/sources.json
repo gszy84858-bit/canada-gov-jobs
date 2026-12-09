@@ -1,0 +1,24 @@
+{
+  "sources": [
+    {
+      "id": "gc-jobs",
+      "name": "加拿大联邦政府职位（GC Jobs）",
+      "level": "federal",
+      "dataset_id": "e61c8587-2cc9-4775-b34e-f1041ad00410",
+      "resource_hint": "adv_",
+      "note": "公共服务委员会 PSC 发布的财年职位广告，79 字段，含申请人数。按财年更新，非实时。"
+    },
+    {
+      "id": "job-bank",
+      "name": "加拿大国家 Job Bank 职位",
+      "level": "national",
+      "dataset_id": "ea639e28-c0fc-48bf-b5dd-b8899bd43072",
+      "resource_hint": "job-bank-open-data-all-job-postings-en-",
+      "note": "ESDC 发布的月度全量职位，65 字段，UTF-16 + Tab 分隔。仅保留 Government Type 为省级/市政，或 NAICS=Public administration 的职位。"
+    }
+  ],
+  "jobbank_filter": {
+    "government_types": ["Provincial/territorial", "Municipal"],
+    "public_admin_naics": ["Public administration"]
+  }
+}
