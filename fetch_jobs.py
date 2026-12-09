@@ -209,6 +209,13 @@ def parse_jobbank(raw, cfg):
             continue
         salary_lo = g(r, "Salary Minimum")
         salary_hi = g(r, "Salary Maximum")
+        snapshot_id = g(r, "WIC Job Location Snapshot ID")
+        # 具体职位页指向「这条记录自己」，搜索页只算通用入口（数据可信铁律）。
+        # 已验证格式：jobposting/<id> 落到具体职位页；过期则显示 expired，非 404/搜索页。
+        # ID 缺失时降级回搜索页，保证链接不为空。
+        job_url = ("https://www.jobbank.gc.ca/jobsearch/jobposting/" + snapshot_id
+                   if snapshot_id else
+                   "https://www.jobbank.gc.ca/jobsearch/jobsearch?searchstring=" + urllib.parse.quote(title[:60]))
         out.append({
             "id": "jb-" + g(r, "WIC Job Location Snapshot ID") or ("jb-" + title[:30]),
             "source": "job-bank",
@@ -248,7 +255,7 @@ def parse_jobbank(raw, cfg):
             ],
             "applicants": None,
             "status": "open",
-            "url": "https://www.jobbank.gc.ca/jobsearch/jobsearch?searchstring=" + urllib.parse.quote(title[:60]),
+            "url": job_url,
             "detail_fetched": False,
             "match_tags": {},
         })
