@@ -20,6 +20,9 @@
 1. **零第三方依赖**。只用 Python 3 标准库，不装 requests/bs4/pandas。
 2. **数据只认官方开放数据**。GC Jobs / Job Bank 的 CKAN CSV 是权威源，不爬网页。
 3. **正文只在详情页抓**。开放 CSV 里没有职位描述，阶段2 的 AI 标签要靠 `emploisfp-psjobs.cfp-psc.gc.ca` 详情页。
+   - 详情页有两种模板（旧式 `Education •` / 新式粗体 𝐄𝐃𝐔𝐂𝐀𝐓𝐈𝐎𝐍 + ➤），`extract_requirements()` 用 NFKC 归一化同时覆盖。
+   - **结构化要求提取（安全审查/语言/学历/经验/条件/工作标签）不依赖 API key**，每次抓取都会跑；AI 标签只是增强。
+   - 官方 CSV 薪资福利字段几乎全空，福利不要从 CSV 找；联邦公告不列薪资，省市薪资在 CSV 里有。
 4. **AI 只在构建时调用**。CI 里用 Gemini 抽标签，前端只做本地打分。绝不能把 API key 写进前端。
 5. **生成物不进 git**。`docs/` / `data/` 由 CI 重建，靠 Actions 缓存跨天传递。删页面要改生成器再让 CI 重跑。
 6. **时区锁 `America/Toronto`**。CI runner 是 UTC。
@@ -30,7 +33,7 @@
 
 ```bash
 cd ~/Documents/GitHub/canada-gov-jobs
-python3 fetch_jobs.py     # 抓取 → data/jobs.json（无 key 时跳过 AI，约 30 秒）
+python3 fetch_jobs.py     # 抓取 → data/jobs.json（无 key 时跳过 AI；含 191 条详情页约 4 分钟）
 python3 build_site.py     # 生成 → docs/index.html（不联网）
 open docs/index.html
 ```
