@@ -366,7 +366,12 @@ line-height:1.6;box-shadow:0 6px 24px rgba(0,0,0,.3)}
 #tip b{color:#ffd479}
 #tip .x{float:right;cursor:pointer;opacity:.7;margin-left:10px;font-size:16px;line-height:1}
 h1{font-size:21px;margin:4px 0 6px}
+.htitle{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.note-toggle{font-size:12px;color:var(--mut);background:transparent;border:1px solid var(--line);border-radius:6px;padding:2px 9px;cursor:pointer;line-height:1.5}
+.note-toggle:hover,.note-toggle.on{color:#1f3a5f;border-color:#1f3a5f}
 .sub{color:var(--mut);font-size:13px;margin-bottom:14px;line-height:1.7}
+.note{display:none;color:var(--mut);font-size:12px;margin:-8px 0 14px;padding:9px 11px;background:var(--card);border:1px solid var(--line);border-radius:8px;line-height:1.7}
+.note.open{display:block}
 .panel{display:none;margin:10px 0;padding:12px;background:var(--card);
 border:1px solid var(--line);border-radius:10px}
 .panel.open{display:block}
@@ -449,9 +454,9 @@ border-top:1px solid var(--line);padding-top:12px}
 </div>
 <div id="tip"><span class="x" id="tipX">✕</span><span id="tipText"></span></div>
 <div class="wrap">
-<h1>加拿大政府职位库</h1>
-<div class="sub">共 __COUNT__ 个职位 · 联邦 __FED__ · 省市 __PROV__ · __DATE__ 更新<br>
-数据来自 GC Jobs 与 Job Bank 官方开放数据。联邦公告通常不列薪资（按集体协议），省市职位列出官方薪资；特殊要求为官方原文摘录。点「官方职位页」核对，以官方为准。</div>
+<div class="htitle"><h1>加拿大政府职位库</h1><button class="note-toggle" id="bNote" aria-expanded="false" aria-controls="dataNote">说明</button></div>
+<div class="sub">共 __COUNT__ 个职位 · 联邦 __FED__ · 省市 __PROV__ · __DATE__ 更新</div>
+<div class="note" id="dataNote">数据来自 GC Jobs 与 Job Bank 官方开放数据。联邦公告通常不列薪资（按集体协议），省市职位列出官方薪资；特殊要求为官方原文摘录。点「官方职位页」核对，以官方为准。</div>
 
 <div class="panel" id="pFilter">
  <h4>筛选</h4>
@@ -595,6 +600,18 @@ $('#bClear').onclick=function(){
   state.match=false;render();
 };
 render();
+
+// 数据来源说明：标题后按钮展开/收起
+(function(){
+  var b=$('#bNote'),n=$('#dataNote');
+  if(!b||!n) return;
+  b.onclick=function(){
+    var open=n.classList.toggle('open');
+    b.setAttribute('aria-expanded',open?'true':'false');
+    b.textContent=open?'收起':'说明';
+    if(open) b.classList.add('on'); else b.classList.remove('on');
+  };
+})();
 
 // PWA：Service Worker 注册 + 安装到主屏引导
 if('serviceWorker' in navigator){
