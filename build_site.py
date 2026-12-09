@@ -73,6 +73,40 @@ def competition(j):
     return ("high", "高竞争")
 
 
+ZH = {
+    "no experience": "无经验要求",
+    "secondary (high) school graduation certificate": "高中毕业",
+    "no degree, certificate or diploma": "无学历门槛",
+    "college/cegap": "大专 / CEGEP",
+    "bachelor's degree": "本科",
+    "master's degree": "硕士",
+    "full time": "全职",
+    "part time": "兼职",
+    "part time leading to full time": "兼职转全职",
+    "permanent employment": "永久职位",
+    "term or contract": "定期合同",
+    "casual employment": "临时工",
+    "seasonal employment": "季节性",
+    "hour": "小时", "year": "年", "month": "月", "week": "周",
+    "*no data": "", "english": "英语", "french": "法语",
+    "english or french": "英语或法语",
+    "1 year to less than 2 years": "1–2 年",
+    "2 years to less than 3 years": "2–3 年",
+    "3 years to less than 5 years": "3–5 年",
+    "5 years or more": "5 年以上",
+}
+
+
+def zh(v):
+    """固定值翻成中文；不在词表里的保留官方英文原文，避免误译。"""
+    s = (v or "").strip()
+    if not s:
+        return ""
+    if s.lower() in ZH:
+        return ZH[s.lower()]
+    return s[:95]
+
+
 def card(j, idx):
     cls, comp_label = competition(j)
     meta = []
@@ -98,6 +132,56 @@ def card(j, idx):
         hi = money(j.get("salary_max"), j.get("salary_per"))
         salary = "%s – %s" % (lo, hi) if lo and hi and lo != hi else (lo or hi)
 
+    req = j.get("requirements") or {}
+    facts = []
+
+    def fact(k, v, full=False):
+        if v:
+            s = str(v)
+            if len(s) > 105:
+                s = s[:105].rsplit(" ", 1)[0] + "…（详见官方页）"
+            cls = ' class="full"' if full else ""
+            facts.append('<div%s><span class="k">%s</span><span class="v">%s</span></div>'
+                         % (cls, k, esc(s)))
+
+    # 省市薪资已在顶部绿色行单独显示，这里只补联邦的"未列明"说明
+    if not salary and j.get("source") == "gc-jobs":
+        fact("薪资", "公告未列明（按集体协议）")
+
+    if j.get("source") == "gc-jobs":
+        fact("语言", req.get("language") or zh(j.get("language")))
+        fact("学历", req.get("education"), full=True)
+        fact("经验", req.get("experience"), full=True)
+        if j.get("indeterminate"):
+            fact("任期", "永久职位")
+    else:
+        if j.get("hours_min") or j.get("hours_max"):
+            hm, hx = j.get("hours_min", ""), j.get("hours_max", "")
+            hp = {"Week": "小时/周", "Bi-weekly": "小时/双周",
+                  "Month": "小时/月"}.get(j.get("hours_per", ""), "")
+            hv = ("%s–%s" % (hm, hx)) if hm and hx and hm != hx else (hm or hx)
+            fact("工时", (str(hv) + " " + hp).strip())
+        fact("学历", zh(j.get("education")), full=True)
+        fact("经验", zh(j.get("experience")), full=True)
+        fact("任期", zh(j.get("term")))
+        if j.get("vacancies") and str(j["vacancies"]) != "1":
+            fact("招录", str(j["vacancies"]) + " 人")
+        fact("语言", zh(j.get("language")))
+    facts_html = '<div class="facts">%s</div>' % "".join(facts) if facts else ""
+
+    pills = []
+    if req.get("security"):
+        pills.append('<span class="pill sec">安全审查 · %s</span>' % esc(req["security"]))
+    for t in (req.get("work_tags") or j.get("work_conditions") or [])[:5]:
+        pills.append('<span class="pill">%s</span>' % esc(t))
+    pills_html = '<div class="pills">%s</div>' % "".join(pills) if pills else ""
+
+    cond_html = ""
+    if req.get("conditions"):
+        items = "".join("<li>%s</li>" % esc(x) for x in req["conditions"])
+        cond_html = ('<details class="cond"><summary>特殊要求 %d 条 · 展开看官方原文</summary>'
+                     '<ul>%s</ul></details>' % (len(req["conditions"]), items))
+
     dd = days_left(j)
     ddline = ""
     if dd is not None:
@@ -120,21 +204,28 @@ def card(j, idx):
     return """<article class="card" id="%s" data-text="%s" data-source="%s" data-level="%s" data-comp="%s" data-class="%s" data-lang="%s" data-region="%s" data-exp="%s" data-edu="%s">
 <div class="tags">%s</div>
 <h3>%s</h3>
-<div class="meta">%s%s</div>
+<div class="meta">%s</div>
+%s
+%s
+%s
+%s
 %s
 <div class="foot"><span class="dd">%s</span><a href="%s" target="_blank" rel="noopener">官方职位页 ↗</a></div>
 </article>""" % (
         anchor(j),
         esc(" ".join([j.get("title", ""), j.get("org", ""), j.get("classification", ""),
                       j.get("noc_name", ""), j.get("region", ""),
+                      j.get("education", ""), j.get("experience", ""), j.get("term", ""),
+                      req.get("education", ""), req.get("experience", ""),
+                      " ".join(req.get("work_tags") or []),
                       mt.get("duties", ""), " ".join(mt.get("skills", []))]).lower()),
         esc(j.get("source", "")), esc(j.get("level", "")), esc(cls),
         esc(j.get("classification", "").split(",")[0][:3]),
-        esc(j.get("language", "")), esc(j.get("region", "")),
+        esc(req.get("language") or j.get("language", "")), esc(j.get("region", "")),
         esc(str(mt.get("exp", 0))), esc(mt.get("edu", "")),
         tags, esc(j.get("title", "")), " · ".join(meta),
-        ("<div class=\"salary\">💰 " + esc(salary) + "</div>") if salary else "",
-        fit, ddline, esc(j.get("url", "#")),
+        ("<div class=\"salary\">薪资 " + esc(salary) + "</div>") if salary else "",
+        facts_html, pills_html, cond_html, fit, ddline, esc(j.get("url", "#")),
     )
 
 
@@ -163,7 +254,7 @@ color:#1c1c1a;outline:none;font-family:inherit}
 .bar .btn{flex:0 0 auto;color:#fff;background:transparent;border:1px solid rgba(255,255,255,.55);
 border-radius:6px;padding:4px 9px;font-size:12px;white-space:nowrap}
 .bar .btn.on{background:#fff;color:#1f3a5f}
-.wrap{max-width:760px;margin:0 auto;padding:16px 16px 70px}
+.wrap{max-width:760px;margin:0 auto;padding:16px 16px 70px;overflow-x:hidden}
 h1{font-size:21px;margin:4px 0 6px}
 .sub{color:var(--mut);font-size:13px;margin-bottom:14px;line-height:1.7}
 .panel{display:none;margin:10px 0;padding:12px;background:var(--card);
@@ -195,9 +286,28 @@ padding:13px 14px;margin-bottom:10px;scroll-margin-top:62px}
 .tag.fed{background:var(--acc);color:#fff}
 .tag.inv{background:var(--warn);color:#fff}
 .tag.prov{background:var(--soft);color:var(--fg)}
-.card h3{font-size:15px;margin:0 0 6px;font-weight:500;line-height:1.45}
-.meta{font-size:12px;color:var(--mut);margin-bottom:5px}
+.card h3{font-size:15px;margin:0 0 6px;font-weight:500;line-height:1.45;
+overflow-wrap:anywhere}
+.meta{font-size:12px;color:var(--mut);margin-bottom:5px;overflow-wrap:anywhere}
 .salary{font-size:13px;color:var(--ok);margin:5px 0}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px;
+margin:8px 0;padding:8px 9px;background:var(--soft);border-radius:8px}
+.facts div{display:flex;gap:6px;min-width:0;font-size:12px;line-height:1.45}
+.facts .full{grid-column:1/-1}
+.facts .k{color:var(--mut);flex:0 0 2.6em}
+.facts .v{color:var(--fg);min-width:0;flex:1;overflow-wrap:anywhere;word-break:break-word}
+.pills{display:flex;gap:4px;flex-wrap:wrap;margin:6px 0}
+.pill{font-size:10.5px;padding:2px 7px;border-radius:9px;background:var(--soft);
+color:var(--fg);border:1px solid var(--line)}
+.pill.sec{color:var(--warn);border-color:var(--warn)}
+.cond{margin:7px 0;font-size:12px;color:var(--mut)}
+.cond summary{cursor:pointer;color:var(--acc);font-size:12px;
+list-style:none;-webkit-tap-highlight-color:transparent}
+.cond summary::-webkit-details-marker{display:none}
+.cond summary:before{content:"\\25B8 ";display:inline-block}
+.cond[open] summary:before{content:"\\25BE "}
+.cond ul{margin:5px 0 0;padding-left:17px;line-height:1.5}
+.cond li{margin-bottom:3px;overflow-wrap:anywhere}
 .aiduty{font-size:12.5px;color:var(--fg);background:var(--soft);padding:6px 8px;
 border-radius:7px;margin:7px 0;line-height:1.55}
 .aifit{font-size:12px;color:var(--mut)}
@@ -229,7 +339,7 @@ border-top:1px solid var(--line);padding-top:12px}
 <div class="wrap">
 <h1>加拿大政府职位库</h1>
 <div class="sub">共 __COUNT__ 个职位 · 联邦 __FED__ · 省市 __PROV__ · __DATE__ 更新<br>
-数据来自 GC Jobs 与 Job Bank 官方开放数据。点「官方职位页」核对原文，以官方为准。</div>
+数据来自 GC Jobs 与 Job Bank 官方开放数据。联邦公告通常不列薪资（按集体协议），省市职位列出官方薪资；特殊要求为官方原文摘录。点「官方职位页」核对，以官方为准。</div>
 
 <div class="panel" id="pFilter">
  <h4>筛选</h4>
@@ -322,7 +432,7 @@ function score(c){
   var creg=av(c,'data-region'), cexp=parseInt(av(c,'data-exp')||'0',10);
   var ccomp=av(c,'data-comp');
   if(cls && ccls && ccls.indexOf(cls)===0)s+=40;
-  if(lang && clang && lang.toLowerCase()===clang.toLowerCase())s+=25;
+  if(lang && clang && clang.toLowerCase().indexOf(lang.toLowerCase())>=0)s+=25;
   if(region && creg && region.toLowerCase()===creg.toLowerCase())s+=20;
   if(cexp && cexp<=exp)s+=10;
   if(ccomp){

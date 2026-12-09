@@ -26,6 +26,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -229,6 +230,22 @@ def parse_jobbank(raw, cfg):
             "salary_min": salary_lo,
             "salary_max": salary_hi,
             "salary_per": g(r, "Salary Per"),
+            "education": g(r, "Education LOS"),
+            "experience": g(r, "Experience Level"),
+            "hours_min": g(r, "Hours Minimum"),
+            "hours_max": g(r, "Hours Maximum"),
+            "hours_per": g(r, "Hours Per"),
+            "term": g(r, "Employment Term"),
+            "vacancies": g(r, "Vacancy Count"),
+            "work_conditions": [
+                label for label, fld in [
+                    ("加班", "Employment Term Overtime"),
+                    ("弹性工时", "Employment Term Flex"),
+                    ("周末工作", "Employment Term Weekend"),
+                    ("夜班", "Employment Term Night"),
+                    ("轮班", "Employment Term Shift"),
+                ] if g(r, fld).lower() == "yes"
+            ],
             "applicants": None,
             "status": "open",
             "url": "https://www.jobbank.gc.ca/jobsearch/jobsearch?searchstring=" + urllib.parse.quote(title[:60]),
@@ -241,16 +258,122 @@ def parse_jobbank(raw, cfg):
 # ---------------------------------------------------------------- 阶段2：详情页 + AI
 
 def fetch_detail(job, timeout=35):
-    """抓 GC Jobs 详情页正文。失败返回空串，不中断。"""
+    """抓 GC Jobs 详情页原始 HTML。失败返回空串，不中断。"""
     url = job.get("url", "")
     if "emploisfp-psjobs.cfp-psc.gc.ca" not in url:
         return ""
     try:
-        html = http_text(url, timeout=timeout)
-        return strip_tags(html, limit=6000)
+        return http_text(url, timeout=timeout)
     except Exception as e:
         print("    ! 详情失败 %s: %s" % (job["id"], str(e)[:80]))
         return ""
+
+
+def _sections_from_html(html):
+    """按 h1~h4 切章节。GC Jobs 详情页的雇佣条件在 6000 字之后，必须整页切。"""
+    parts = re.split(r"<h([1-4])[^>]*>(.*?)</h\1>", html or "", flags=re.S | re.I)
+    out = {}
+    for k in range(1, len(parts), 3):
+        title = strip_tags(parts[k + 1])
+        if title:
+            out[title] = strip_tags(parts[k + 2] if k + 2 < len(parts) else "")
+    return out
+
+
+def _short(s, limit=110):
+    s = re.sub(r"^Security:\s*", "", s.strip(" .•\u00a0"))
+    if len(s) > limit:
+        s = s[:limit].rsplit(" ", 1)[0] + "\u2026"
+    return s
+
+
+def extract_requirements(html):
+    """从详情页按官方章节抽结构化要求。纯规则、不依赖 AI，只写原文明确写的。"""
+    secs = _sections_from_html(html)
+    if not secs:
+        return {}
+    r = {}
+    cond = next((v for k, v in secs.items()
+                 if k.lower().startswith("conditions of employment")), "")
+    # 官方有两种模板：新式 "You need (essential for the job)" + 粗体 Unicode 标题，
+    # 旧式 "In order to be considered..." + "Education •"。NFKC 把 𝐄𝐃𝐔𝐂𝐀𝐓𝐈𝐎𝐍 归一成 EDUCATION。
+    need = " ".join(v for k, v in secs.items()
+                    if any(x in k.lower() for x in
+                           ("you need", "in order to be considered", "applied / assessed")))
+    need = unicodedata.normalize("NFKC", need)
+    full = unicodedata.normalize("NFKC", strip_tags(html))
+
+    # 安全审查：先看雇佣条件区块，再回退全文；组内含 secret 则判为 Secret 级
+    for src in (cond, full):
+        m = re.search(
+            r"((?:enhanced\s+)?reliability\s+status|top\s+secret|secret)"
+            r"[^.]{0,70}security\s+clearance", src, re.I)
+        if m:
+            hit = m.group(0).lower()
+            r["security"] = ("Top Secret clearance" if "top secret" in hit else
+                             "Secret clearance" if "secret" in hit else
+                             "Reliability Status")
+            break
+    if "security" not in r and cond:
+        m = re.search(r"\b(reliability status|secret clearance|top secret)\b", cond, re.I)
+        if m:
+            v = m.group(1).lower()
+            r["security"] = ("Top Secret clearance" if "top secret" in v else
+                             "Secret clearance" if "secret" in v else "Reliability Status")
+
+    # 语言：仅单一明确要求时直写；列举多种时如实标注，不替用户选一种
+    lm = re.search(r"\b(English essential|French essential|"
+                   r"Bilingual Imperative [A-Z]{3}/[A-Z]{3})\b", full, re.I)
+    if lm and "various linguistic profiles" not in full[max(0, lm.start() - 150):lm.start() + 80].lower():
+        r["language"] = lm.group(1)
+    elif "various linguistic profiles" in full.lower():
+        r["language"] = "多种语言要求（见官方页）"
+
+    # 学历 / 经验：两套模板，都在"必须满足 / 将被评估"区块内取原文
+    for key, pats in [
+        ("education", [r"\bED\d+\s*:\s*EDUCATION\b[^➤\u2022]{0,40}➤\s*([^➤\u2022]{1,300})",
+                       r"\bEDUCATION\b[^➤\u2022]{0,40}➤\s*([^➤\u2022]{1,300})",
+                       r"\bEducation\s+\u2022\s*([^\u2022]{1,420})"]),
+        ("experience", [r"\bEX\d+\s*:\s*EXPERIENCE\b[^➤\u2022]{0,40}➤\s*([^➤\u2022]{1,300})",
+                        r"\bEXPERIENCE\b[^➤\u2022]{0,40}➤\s*([^➤\u2022]{1,300})",
+                        r"\bExperience\s+\u2022\s*([^\u2022]{1,420})"]),
+    ]:
+        for pat in pats:
+            m = re.search(pat, need, re.I)
+            if m:
+                r[key] = _short(m.group(1), 240)
+                break
+
+    # 雇佣条件 bullet：官方原文，过滤套话
+    bullets = [x.strip() for x in cond.split("\u2022") if x.strip()]
+    bullets = [_short(x) for x in bullets
+               if len(x) > 12 and not re.search(
+                   r"(those selected must|throughout their employment|"
+                   r"conditions of employment|learn more about security|"
+                   r"information on language requirements)", x, re.I)]
+    bullets = [x for x in bullets if x]
+    if bullets:
+        r["conditions"] = bullets[:6]
+
+    # 工作条件的中文标签（便于快速扫读）
+    extra = " ".join(v for k, v in secs.items()
+                     if "may be applied" in k.lower()
+                     or "operational requirements" in k.lower())
+    hay = unicodedata.normalize("NFKC", " ".join(bullets) + " " + extra)
+    tags = []
+    for label, pats in [
+        ("加班/轮班", [r"overtime", r"shift work", r"variable hours"]),
+        ("周末工作", [r"weekends?"]),
+        ("偏远/出差", [r"remote", r"deploy", r"travel", r"field camp"]),
+        ("体力要求", [r"strenuous", r"physical work", r"heavy lifting"]),
+        ("需驾照", [r"driver'?s licen[cs]e", r"driving licen[cs]e"]),
+        ("需证书", [r"certification", r"certified", r"first aid"]),
+    ]:
+        if any(re.search(p, hay, re.I) for p in pats):
+            tags.append(label)
+    if tags:
+        r["work_tags"] = tags
+    return r
 
 
 GEMINI_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]
@@ -400,24 +523,35 @@ def main():
         j["first_seen"] = old["first_seen"] if old else TODAY
         j["last_verified"] = TODAY
 
+    # 阶段2a：详情页结构化要求 —— 不依赖 API key，规则提取
+    targets = [j for j in jobs if j["source"] == "gc-jobs"][:MAX_DETAIL]
+    print("=== 阶段2a：抓详情页提取职位要求（%d 条）===" % len(targets))
+    got = 0
+    for n, j in enumerate(targets, 1):
+        if n % 20 == 0 or n == 1:
+            print("  详情页 %d/%d" % (n, len(targets)))
+        page = fetch_detail(j)
+        if page:
+            req = extract_requirements(page)
+            if req:
+                j["requirements"] = req
+            j["_detail"] = strip_tags(page, limit=6000)
+            j["detail_fetched"] = True
+            got += 1
+        time.sleep(0.2)  # 温和限速，避免被官方站限流
+    print("  → 成功抓取 %d/%d 条" % (got, len(targets)))
+
+    # 阶段2b：AI 标签 —— 有 key 才跑，失败静默降级
     key = os.environ.get("GEMINI_API_KEY", "").strip()
     if key:
-        targets = [j for j in jobs if j["source"] == "gc-jobs"][:MAX_DETAIL]
-        print("=== 阶段2：抓详情页 + AI 标签（%d 条）===" % len(targets))
-        for n, j in enumerate(targets, 1):
-            if n % 20 == 0 or n == 1:
-                print("  详情页 %d/%d" % (n, len(targets)))
-            detail = fetch_detail(j)
-            if detail:
-                j["_detail"] = detail
-                j["detail_fetched"] = True
         ready = [j for j in targets if j.get("_detail")]
-        ok = ai_match_tags(ready, key)
-        print("  → AI 标签成功 %d/%d 条" % (ok, len(ready)))
-        for j in targets:
-            j.pop("_detail", None)
+        if ready:
+            ok = ai_match_tags(ready, key)
+            print("  → AI 标签成功 %d/%d 条" % (ok, len(ready)))
     else:
-        print("=== 阶段2 跳过：未设置 GEMINI_API_KEY（页面降级为基础匹配）===")
+        print("=== 阶段2b 跳过：未设置 GEMINI_API_KEY（要求仍由规则提取）===")
+    for j in targets:
+        j.pop("_detail", None)
 
     changes = diff_changes(jobs, prev)
     out = {
@@ -429,6 +563,7 @@ def main():
             "job-bank": sum(1 for j in jobs if j["source"] == "job-bank"),
         },
         "with_ai_tags": sum(1 for j in jobs if j.get("match_tags")),
+        "with_requirements": sum(1 for j in jobs if j.get("requirements")),
         "jobs": jobs,
     }
     with open(os.path.join(DATA, "jobs.json"), "w", encoding="utf-8") as f:
