@@ -290,25 +290,22 @@ def card(j, idx):
 
     mt = j.get("match_tags") or {}
 
-    def aitext(zh_text, en_text, fallback):
-        """AI 文案：有英文版则随语言切换；老数据没英文版则英文模式退回官方原文摘要。"""
+    def aitext(zh_text, en_text):
+        """AI 文案：有英文版则随语言切换；没有英文版则英文模式隐藏整块，绝不露中文。"""
         if not zh_text:
             return ""
         if en_text:
-            return '<span data-en="%s">%s</span>' % (esc(en_text), esc(zh_text))
-        # 兼容旧数据：没有 AI 英文版时，英文模式显示官方原文片段，不露中文
-        fb = esc((fallback or "")[:150])
-        if fb:
-            return '<span data-en="%s">%s</span>' % (fb, esc(zh_text))
-        return esc(zh_text)
+            return '', '<span data-en="%s">%s</span>' % (esc(en_text), esc(zh_text))
+        # 无英文版：中文模式显示中文，英文模式隐藏（返回标记类）
+        return ' no-en', esc(zh_text)
 
     fit = ""
     if mt.get("duties"):
-        src = (j.get("noc_name") or "") + " " + " ".join(req.get("work_tags") or j.get("work_conditions") or [])
-        fit = '<div class="aiduty">' + ispan("匹配解读：") + aitext(mt["duties"], mt.get("duties_en"), src) + '</div>'
+        cls1, body1 = aitext(mt["duties"], mt.get("duties_en"))
+        fit = '<div class="aiduty%s">%s%s</div>' % (cls1, ispan("匹配解读："), body1)
     if mt.get("fit"):
-        src2 = (j.get("noc_name") or "") + " " + " ".join([x for x in (j.get("education"), j.get("experience")) if x])
-        fit += '<div class="aifit">' + ispan("适合：") + aitext(mt["fit"], mt.get("fit_en"), src2) + '</div>'
+        cls2, body2 = aitext(mt["fit"], mt.get("fit_en"))
+        fit += '<div class="aifit%s">%s%s</div>' % (cls2, ispan("适合："), body2)
 
     # 省市职位来自 Job Bank 月度快照，可能已下架：如实标注，并给实时搜索入口
     stale = ""
@@ -549,6 +546,7 @@ list-style:none;-webkit-tap-highlight-color:transparent}
 .aiduty{font-size:12.5px;color:var(--fg);background:var(--soft);padding:6px 8px;
 border-radius:7px;margin:7px 0;line-height:1.55}
 .aifit{font-size:12px;color:var(--mut)}
+html[lang=en] .no-en{display:none}
 .foot{display:flex;justify-content:space-between;align-items:center;
 margin-top:8px;font-size:12px;gap:8px}
 .foot a{color:var(--acc);text-decoration:none;white-space:nowrap}
