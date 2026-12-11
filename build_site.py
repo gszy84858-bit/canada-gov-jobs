@@ -224,7 +224,9 @@ def card(j, idx):
         if v:
             s = str(v)
             if len(s) > 105:
-                s = s[:105].rsplit(" ", 1)[0] + "…（详见官方页）"
+                has_han = bool(re.search(r"[\u4e00-\u9fff]", s))
+                tail = "…（详见官方页）" if has_han else "… (see official notice)"
+                s = s[:105].rsplit(" ", 1)[0] + tail
             cls = ' class="full"' if full else ""
             han = re.compile(r"[\u4e00-\u9fff]")
             raw_ok = raw and not han.search(str(raw))  # raw 若是中文则不可用
