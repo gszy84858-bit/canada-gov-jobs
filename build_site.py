@@ -434,8 +434,10 @@ color:#1c1c1a;outline:none;font-family:inherit}
 .bar .btn{flex:0 0 auto;color:#fff;background:transparent;border:1px solid rgba(255,255,255,.55);
 border-radius:6px;padding:4px 9px;font-size:12px;white-space:nowrap}
 .bar .btn.on{background:#fff;color:#1f3a5f}
-.bar .btn.inst{display:none;border-color:#8ab4e0;background:rgba(138,180,224,.2)}
-.wrap{max-width:760px;margin:0 auto;padding:16px 16px 70px;overflow-x:hidden}
+.bar .btn.inst{border-color:#8ab4e0;background:rgba(138,180,224,.2)}
+.bar .btn.lang{border-color:rgba(255,255,255,.7)}
+@media(max-width:600px){.brand{display:none}.bar .btn{padding:4px 7px;font-size:11.5px}}
+.wrap{max-width:760px;margin:0 auto;padding:16px 16px 70px}
 #tip{display:none;position:fixed;left:12px;right:12px;bottom:12px;z-index:60;
 background:#1f3a5f;color:#fff;border-radius:10px;padding:12px 14px;font-size:13px;
 line-height:1.6;box-shadow:0 6px 24px rgba(0,0,0,.3)}
@@ -449,7 +451,10 @@ h1{font-size:21px;margin:4px 0 6px}
 .note{display:none;color:var(--mut);font-size:12px;margin:-8px 0 14px;padding:9px 11px;background:var(--card);border:1px solid var(--line);border-radius:8px;line-height:1.7}
 .note.open{display:block}
 .panel{display:none;margin:10px 0;padding:12px;background:var(--card);
-border:1px solid var(--line);border-radius:10px}
+border:1px solid var(--line);border-radius:10px;
+position:sticky;top:var(--barh,48px);z-index:15;
+max-height:calc(100vh - var(--barh,48px) - 14px);overflow-y:auto;
+box-shadow:0 6px 18px rgba(0,0,0,.12)}
 .panel.open{display:block}
 .panel h4{margin:0 0 9px;font-size:13px;font-weight:500}
 .fg{margin-bottom:9px}
@@ -465,7 +470,7 @@ border-radius:7px;background:var(--card);color:var(--fg);font-family:inherit;max
 .qrow select{flex:1;min-width:140px}
 #count{font-size:12px;color:var(--mut);margin:12px 0 7px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:11px;
-padding:13px 14px;margin-bottom:10px;scroll-margin-top:62px}
+padding:13px 14px;margin-bottom:10px;scroll-margin-top:calc(var(--barh,48px) + 14px)}
 .card.match{display:block}
 .card.hide{display:none}
 .card.hi{border-color:var(--acc);box-shadow:0 0 0 2px var(--soft)}
@@ -529,7 +534,7 @@ border-top:1px solid var(--line);padding-top:12px}
  <button class="btn" id="bFilter"><span data-en="Filter">筛选</span></button>
  <button class="btn" id="bMatch"><span data-en="Match">匹配</span></button>
  <button class="btn inst" id="bInstall"><span data-en="Install">安装</span></button>
- <button class="btn inst" id="bLang" title="Switch language">EN</button>
+ <button class="btn lang" id="bLang" title="中 / EN">EN</button>
 </div>
 <div id="tip"><span class="x" id="tipX">✕</span><span id="tipText"></span></div>
 <div class="wrap">
@@ -595,6 +600,15 @@ var $=function(s){return document.querySelector(s)};
 var $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s))};
 var cards=$$('#cards .card');
 var state={source:'',comp:'',type:'',region:'',q:'',match:false};
+// 顶栏是 sticky，实测它的高度写进 --barh，筛选面板正好吸在它下面
+function measureBar(){
+  try{
+    var bar=$('.bar');
+    if(bar) document.documentElement.style.setProperty('--barh',bar.offsetHeight+'px');
+  }catch(err){}
+}
+measureBar();
+window.addEventListener('resize',measureBar);
 
 // ---- 中英切换：data-en 属性承载英文文案，切回时用首次缓存的中文 ----
 var LANG='zh';
@@ -613,6 +627,7 @@ function applyLang(){
   if(bn && bn.getAttribute('aria-expanded')==='true'){
     bn.textContent=en?'Close':'收起';
   }
+  measureBar();
   render();
 }
 var langBtn=$('#bLang');
@@ -726,29 +741,53 @@ if('serviceWorker' in navigator){
 var deferredPrompt=null;
 window.addEventListener('beforeinstallprompt',function(e){
   e.preventDefault(); deferredPrompt=e;
-  var b=$('#bInstall'); if(b) b.style.display='inline-block';
 });
 var isStandalone=window.matchMedia('(display-mode: standalone)').matches||window.navigator.standalone===true;
-if(!isStandalone){
+var bi=$('#bInstall');
+if(isStandalone){
+  // 已经以主屏 APP 方式打开，不必再装
+  if(bi) bi.style.display='none';
+}else if(bi){
+  // 安装按钮常驻：桌面点一下直接装；手机/微信给明确步骤
+  bi.onclick=function(){
+    if(deferredPrompt){
+      deferredPrompt.prompt();
+      deferredPrompt.userChoice.then(function(){deferredPrompt=null;bi.style.display='none'});
+      return;
+    }
+    var isWx=/MicroMessenger/i.test(navigator.userAgent);
+    var isIos=/iPad|iPhone|iPod/.test(navigator.userAgent);
+    var msg;
+    if(isWx){
+      msg=(LANG==='en')
+        ?'To install: tap "···" (top right) → "Open in Browser", then use the browser menu → "Add to Home Screen".'
+        :'要装到桌面：点右上角「···」→「在浏览器中打开」，再用浏览器菜单的「添加到主屏幕」。';
+    }else if(isIos){
+      msg=(LANG==='en')
+        ?'In Safari: tap the Share button (bottom) → "Add to Home Screen". Then open from the home icon.'
+        :'用 Safari 打开本页，点底部「分享」→「添加到主屏幕」，再回桌面图标打开。';
+    }else{
+      msg=(LANG==='en')
+        ?'Use your browser menu → "Add to Home Screen" / "Install app" to put it on your home screen.'
+        :'用浏览器菜单里的「添加到主屏幕 / 安装应用」把它装到桌面。';
+    }
+    tipShow(msg);
+  };
+  // 首次访问且是 iOS/微信：主动提示一次怎么装（浏览器会自动装时不打扰）
   var ios=/iPad|iPhone|iPod/.test(navigator.userAgent);
-  if(ios&&window.navigator.standalone!==true){
-    // iOS 无 beforeinstallprompt，只能引导用户走 Safari「分享 → 添加到主屏幕」
+  var wx=/MicroMessenger/i.test(navigator.userAgent);
+  if((ios||wx)&&!deferredPrompt){
     try{
       if(!localStorage.getItem('govjobs-tip-seen')){
         var tip=(LANG==='en')
-          ?'Add to home screen: tap the <b>Share</b> button → <b>Add to Home Screen</b>'+String.fromCharCode(10)+'Then open from the home icon — full screen, no browser bars.'
-          :'装到主屏：点底部 <b>分享</b> 按钮 → <b>添加到主屏幕</b>'+String.fromCharCode(10)+'下次从桌面图标打开，全屏、不经过微信。';
+          ?'Add to home screen for full-screen, subway-friendly access. Tap the <b>安装</b> button above for steps.'
+          :'想装到手机桌面、像 APP 一样全屏打开？点上方蓝色 <b>安装</b> 按钮看步骤。';
         $('#tipText').innerHTML=tip;
         $('#tip').style.display='block';
         localStorage.setItem('govjobs-tip-seen','1');
       }
     }catch(err){}
   }
-  var bi=$('#bInstall');
-  if(bi) bi.onclick=function(){
-    if(deferredPrompt){deferredPrompt.prompt();deferredPrompt.userChoice.then(function(){deferredPrompt=null;bi.style.display='none'})}
-    else{tipShow(LANG==='en'?'Use your browser menu → "Add to Home Screen" / "Install app" to put it on your home screen.':'请用浏览器菜单里的「添加到主屏幕 / 安装应用」把他装到桌面。')}
-  };
 }
 function tipShow(msg){
   $('#tipText').textContent=msg; $('#tip').style.display='block';
