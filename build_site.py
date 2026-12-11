@@ -17,6 +17,7 @@ import struct
 import zlib
 from datetime import datetime
 from html import escape
+from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -109,24 +110,80 @@ def zh(v):
     return s[:95]
 
 
+# ---- 中英双语：界面文案映射，用于 <span data-en> 运行时切换 ----
+UI = {
+    "政府职位": "Government Jobs",
+    "搜索职位 / 机构 / 代码": "Search jobs / agencies / codes",
+    "筛选": "Filter", "匹配": "Match", "安装": "Install",
+    "加拿大政府职位库": "Canadian Government Jobs",
+    "说明": "Info", "收起": "Close",
+    "个职位": "jobs", "联邦": "Federal", "省市": "Provincial / Municipal",
+    "更新": "updated", "共": "", "·": "·",
+    "来源": "Source", "全部": "All",
+    "竞争度（基于官方申请人数）": "Competition (based on official applicant counts)",
+    "低竞争": "Low", "中等": "Medium", "高竞争": "High", "未知": "Unknown",
+    "招聘类型": "Job type", "人才库 Inventory": "Talent pool (Inventory)",
+    "人才库": "Talent pool", "普通招聘 Poster": "Regular posting",
+    "地区": "Region",
+    "我的求职画像（只在本机计算，不上传、不保存）":
+        "My job profile (computed on this device only, never uploaded or saved)",
+    "职位代码": "Job code", "不限": "Any", "语言": "Language",
+    "经验年限": "Years of experience", "竞争接受度": "Competition tolerance",
+    "只想要低竞争": "Low competition only", "中等也可以": "Medium is OK",
+    "不在乎竞争": "Any competition", "算匹配度": "Calculate match", "清空": "Clear",
+    "省级": "Provincial", "市级": "Municipal", "薪资": "Salary",
+    "公告未列明（按集体协议）": "Not listed (per collective agreement)",
+    "学历": "Education", "经验": "Experience", "任期": "Term",
+    "永久职位": "Permanent", "工时": "Hours", "招录": "Vacancies",
+    "小时/周": "hrs/wk", "小时/双周": "hrs/bi-week", "小时/月": "hrs/mo",
+    "人": "positions", "安全审查": "Security clearance",
+    "匹配解读：": "Match insight: ", "适合：": "Good fit: ",
+    "已截止": "Closed", "今天截止": "Closes today",
+    "天后截止": "days left", "截止": "Closes",
+    "官方职位页 ↗": "Official job page ↗",
+    "上月数据，职位可能已下架 · ": "Last month's data — job may have expired · ",
+    "在 Job Bank 搜当前在招 ↗": "Search current openings on Job Bank ↗",
+    "（已按匹配度排序）": " (sorted by match)",
+    "匹配 ": "Match ",
+}
+
+# 这些中文词在 data 值里由 zh() 翻译；英文版要显示原文，反查回英文
+ZH_REVERSE = {v: k for k, v in ZH.items() if v}
+ZH_REVERSE.update({
+    "1–2 年": "1 year to less than 2 years",
+    "2–3 年": "2 years to less than 3 years",
+    "3–5 年": "3 years to less than 5 years",
+    "5 年以上": "5 years or more",
+    "英语": "English", "法语": "French", "英语或法语": "English or French",
+})
+
+
+def ispan(text):
+    """把中文文案包成可切换的 span，en 文案从 UI 查；查不到则留原文。"""
+    en = UI.get(text, text)
+    return '<span data-en="%s">%s</span>' % (esc(en), esc(text))
+
+
 def card(j, idx):
     cls, comp_label = competition(j)
     meta = []
     if j.get("classification"):
-        meta.append("职位代码 " + esc(j["classification"]))
+        meta.append(ispan("职位代码") + " " + esc(j["classification"]))
     if j.get("language"):
-        meta.append("语言 " + esc(j["language"]))
+        meta.append(ispan("语言") + " " + esc(j["language"]))
     if j.get("region"):
         meta.append(esc(j["region"]))
     if j.get("org"):
         meta.append(esc(j["org"]))
-    tags = '<span class="tag %s">%s</span>' % (cls, comp_label) if cls else ""
+    # 竞争度标签也做成可切换（值来自 competition()）
+    comp_en = {"low": "Low", "mid": "Medium", "high": "High", "": "Unknown"}.get(cls, comp_label)
+    tags = ('<span class="tag %s"><span data-en="%s">%s</span></span>' % (cls, esc(comp_en), esc(comp_label))) if cls else ""
     if j.get("source") == "gc-jobs":
-        tags += '<span class="tag fed">联邦</span>'
+        tags += '<span class="tag fed">' + ispan("联邦") + '</span>'
         if j.get("ad_type") and "Inventory" in j["ad_type"]:
-            tags += '<span class="tag inv">人才库</span>'
+            tags += '<span class="tag inv">' + ispan("人才库") + '</span>'
     else:
-        tags += '<span class="tag prov">%s</span>' % ("省级" if j.get("level") == "provincial" else "市级")
+        tags += '<span class="tag prov">' + ispan("省级" if j.get("level") == "provincial" else "市级") + '</span>'
 
     salary = ""
     if j.get("salary_min") or j.get("salary_max"):
@@ -137,43 +194,49 @@ def card(j, idx):
     req = j.get("requirements") or {}
     facts = []
 
-    def fact(k, v, full=False):
+    def fact(k, v, full=False, raw=None):
+        """raw: 中文展示值对应的英文原文（zh() 翻译前的值），英文版显示它。"""
         if v:
             s = str(v)
             if len(s) > 105:
                 s = s[:105].rsplit(" ", 1)[0] + "…（详见官方页）"
             cls = ' class="full"' if full else ""
-            facts.append('<div%s><span class="k">%s</span><span class="v">%s</span></div>'
-                         % (cls, k, esc(s)))
+            en_val = esc(raw) if raw else esc(ZH_REVERSE.get(s, ""))
+            v_html = ('<span class="v" data-en="%s">%s</span>' % (en_val, esc(s))) if en_val else ('<span class="v">%s</span>' % esc(s))
+            facts.append('<div%s><span class="k">%s</span>%s</div>'
+                         % (cls, ispan(k), v_html))
 
     # 省市薪资已在顶部绿色行单独显示，这里只补联邦的"未列明"说明
     if not salary and j.get("source") == "gc-jobs":
         fact("薪资", "公告未列明（按集体协议）")
 
     if j.get("source") == "gc-jobs":
-        fact("语言", req.get("language") or zh(j.get("language")))
+        lang_raw = req.get("language") or j.get("language")
+        fact("语言", req.get("language") or zh(j.get("language")), raw=lang_raw if req.get("language") else None)
         fact("学历", req.get("education"), full=True)
         fact("经验", req.get("experience"), full=True)
         if j.get("indeterminate"):
-            fact("任期", "永久职位")
+            fact("任期", "永久职位", raw="Permanent")
     else:
         if j.get("hours_min") or j.get("hours_max"):
             hm, hx = j.get("hours_min", ""), j.get("hours_max", "")
             hp = {"Week": "小时/周", "Bi-weekly": "小时/双周",
                   "Month": "小时/月"}.get(j.get("hours_per", ""), "")
+            hp_en = {"Week": "hrs/wk", "Bi-weekly": "hrs/bi-week",
+                     "Month": "hrs/mo"}.get(j.get("hours_per", ""), "")
             hv = ("%s–%s" % (hm, hx)) if hm and hx and hm != hx else (hm or hx)
-            fact("工时", (str(hv) + " " + hp).strip())
-        fact("学历", zh(j.get("education")), full=True)
-        fact("经验", zh(j.get("experience")), full=True)
-        fact("任期", zh(j.get("term")))
+            fact("工时", (str(hv) + " " + hp).strip(), raw=(str(hv) + " " + hp_en).strip())
+        fact("学历", zh(j.get("education")), full=True, raw=j.get("education"))
+        fact("经验", zh(j.get("experience")), full=True, raw=j.get("experience"))
+        fact("任期", zh(j.get("term")), raw=j.get("term"))
         if j.get("vacancies") and str(j["vacancies"]) != "1":
-            fact("招录", str(j["vacancies"]) + " 人")
-        fact("语言", zh(j.get("language")))
+            fact("招录", str(j["vacancies"]) + " 人", raw=str(j["vacancies"]) + " positions")
+        fact("语言", zh(j.get("language")), raw=j.get("language"))
     facts_html = '<div class="facts">%s</div>' % "".join(facts) if facts else ""
 
     pills = []
     if req.get("security"):
-        pills.append('<span class="pill sec">安全审查 · %s</span>' % esc(req["security"]))
+        pills.append('<span class="pill sec">%s · %s</span>' % (ispan("安全审查"), esc(req["security"])))
     for t in (req.get("work_tags") or j.get("work_conditions") or [])[:5]:
         pills.append('<span class="pill">%s</span>' % esc(t))
     pills_html = '<div class="pills">%s</div>' % "".join(pills) if pills else ""
@@ -181,27 +244,39 @@ def card(j, idx):
     cond_html = ""
     if req.get("conditions"):
         items = "".join("<li>%s</li>" % esc(x) for x in req["conditions"])
-        cond_html = ('<details class="cond"><summary>特殊要求 %d 条 · 展开看官方原文</summary>'
-                     '<ul>%s</ul></details>' % (len(req["conditions"]), items))
+        summary = ('<span data-en="Special requirements (%d) — expand for official text">'
+                   '特殊要求 %d 条 · 展开看官方原文</span>') % (len(req["conditions"]), len(req["conditions"]))
+        cond_html = ('<details class="cond"><summary>%s</summary>'
+                     '<ul>%s</ul></details>' % (summary, items))
 
     dd = days_left(j)
     ddline = ""
     if dd is not None:
         if dd < 0:
-            ddline = '<span class="expired">已截止</span>'
+            ddline = '<span class="expired">' + ispan("已截止") + '</span>'
         elif dd == 0:
-            ddline = '<span class="soon">今天截止</span>'
+            ddline = '<span class="soon">' + ispan("今天截止") + '</span>'
         elif dd <= 7:
-            ddline = '<span class="soon">%d 天后截止</span>' % dd
+            ddline = ('<span class="soon"><span data-en="days left">%d 天后截止</span></span>' % dd)
         else:
-            ddline = "截止 %s" % esc(j["close_date"])
+            ddline = ('<span data-en="Closes %s">截止 %s</span>' % (esc(j["close_date"]), esc(j["close_date"])))
 
     mt = j.get("match_tags") or {}
     fit = ""
     if mt.get("duties"):
-        fit = '<div class="aiduty">匹配解读：%s</div>' % esc(mt["duties"])
+        fit = '<div class="aiduty">' + ispan("匹配解读：") + esc(mt["duties"]) + '</div>'
     if mt.get("fit"):
-        fit += '<div class="aifit">适合：%s</div>' % esc(mt["fit"])
+        fit += '<div class="aifit">' + ispan("适合：") + esc(mt["fit"]) + '</div>'
+
+    # 省市职位来自 Job Bank 月度快照，可能已下架：如实标注，并给实时搜索入口
+    stale = ""
+    if j.get("source") == "job-bank":
+        q = quote(j.get("title", "")[:80])
+        live = "https://www.jobbank.gc.ca/jobsearch/jobsearch?searchstring=" + q
+        stale = ('<div class="stale">⚠ <span data-en="Last month\'s data — job may have expired · ">'
+                 '上月数据，职位可能已下架 · </span>'
+                 '<a href="%s" target="_blank" rel="noopener"><span data-en="Search current openings on Job Bank ↗">'
+                 '在 Job Bank 搜当前在招 ↗</span></a></div>' % esc(live))
 
     return """<article class="card" id="%s" data-text="%s" data-source="%s" data-level="%s" data-comp="%s" data-class="%s" data-lang="%s" data-region="%s" data-exp="%s" data-edu="%s">
 <div class="tags">%s</div>
@@ -212,7 +287,8 @@ def card(j, idx):
 %s
 %s
 %s
-<div class="foot"><span class="dd">%s</span><a href="%s" target="_blank" rel="noopener">官方职位页 ↗</a></div>
+%s
+<div class="foot"><span class="dd">%s</span><a href="%s" target="_blank" rel="noopener"><span data-en="Official job page ↗">官方职位页 ↗</span></a></div>
 </article>""" % (
         anchor(j),
         esc(" ".join([j.get("title", ""), j.get("org", ""), j.get("classification", ""),
@@ -226,8 +302,8 @@ def card(j, idx):
         esc(req.get("language") or j.get("language", "")), esc(j.get("region", "")),
         esc(str(mt.get("exp", 0))), esc(mt.get("edu", "")),
         tags, esc(j.get("title", "")), " · ".join(meta),
-        ("<div class=\"salary\">薪资 " + esc(salary) + "</div>") if salary else "",
-        facts_html, pills_html, cond_html, fit, ddline, esc(j.get("url", "#")),
+        ("<div class=\"salary\">" + ispan("薪资") + " " + esc(salary) + "</div>") if salary else "",
+        facts_html, pills_html, cond_html, fit, stale, ddline, esc(j.get("url", "#")),
     )
 
 
@@ -340,7 +416,7 @@ HTML_TPL = """<!DOCTYPE html>
 <link rel="manifest" href="./manifest.json">
 <link rel="apple-touch-icon" href="./icon-192.png">
 <link rel="icon" href="./icon-192.png" type="image/png">
-<title>加拿大政府职位库 · 搜索与匹配</title>
+<title data-en="Canadian Government Jobs · Search & Match">加拿大政府职位库 · 搜索与匹配</title>
 <style>
 :root{--bg:#f7f6f3;--card:#fff;--fg:#1c1c1a;--mut:#6b6a66;--line:#e4e2dc;
 --acc:#1f3a5f;--ok:#1f6f4a;--warn:#a8551a;--bad:#a32d2d;--soft:#eef2f7}
@@ -432,6 +508,8 @@ margin-top:8px;font-size:12px;gap:8px}
 .dd{color:var(--mut)}
 .soon{color:var(--warn);font-weight:500}
 .expired{color:var(--bad)}
+.stale{margin-top:7px;font-size:12px;color:var(--warn);line-height:1.5}
+.stale a{color:var(--acc);text-decoration:none}
 .score{font-size:12px;padding:2px 7px;border-radius:9px;background:var(--acc);color:#fff}
 .note{font-size:12px;color:var(--mut);margin-top:14px;line-height:1.7;
 border-top:1px solid var(--line);padding-top:12px}
@@ -446,66 +524,67 @@ border-top:1px solid var(--line);padding-top:12px}
 }
 </style></head><body>
 <div class="bar">
- <span class="brand">政府职位</span>
- <input type="search" id="q" placeholder="搜索职位 / 机构 / 代码" autocomplete="off">
- <button class="btn" id="bFilter">筛选</button>
- <button class="btn" id="bMatch">匹配</button>
- <button class="btn inst" id="bInstall">安装</button>
+ <span class="brand" data-en="Government Jobs">政府职位</span>
+ <input type="search" id="q" placeholder="搜索职位 / 机构 / 代码" data-en-ph="Search jobs / agencies / codes" autocomplete="off">
+ <button class="btn" id="bFilter"><span data-en="Filter">筛选</span></button>
+ <button class="btn" id="bMatch"><span data-en="Match">匹配</span></button>
+ <button class="btn inst" id="bInstall"><span data-en="Install">安装</span></button>
+ <button class="btn inst" id="bLang" title="Switch language">EN</button>
 </div>
 <div id="tip"><span class="x" id="tipX">✕</span><span id="tipText"></span></div>
 <div class="wrap">
-<div class="htitle"><h1>加拿大政府职位库</h1><button class="note-toggle" id="bNote" aria-expanded="false" aria-controls="dataNote">说明</button></div>
-<div class="sub">共 __COUNT__ 个职位 · 联邦 __FED__ · 省市 __PROV__ · __DATE__ 更新</div>
-<div class="note" id="dataNote">数据来自 GC Jobs 与 Job Bank 官方开放数据。联邦公告通常不列薪资（按集体协议），省市职位列出官方薪资；特殊要求为官方原文摘录。点「官方职位页」核对，以官方为准。</div>
+<div class="htitle"><h1 data-en="Canadian Government Jobs">加拿大政府职位库</h1><button class="note-toggle" id="bNote" aria-expanded="false" aria-controls="dataNote"><span data-en="Info">说明</span></button></div>
+<div class="sub" data-en="__COUNT__ jobs · Federal __FED__ · Provincial/Municipal __PROV__ · updated __DATE__">共 __COUNT__ 个职位 · 联邦 __FED__ · 省市 __PROV__ · __DATE__ 更新</div>
+<div class="note" id="dataNote" data-en="Data comes from official GC Jobs and Job Bank open datasets. Federal postings usually omit salary (set by collective agreement); provincial/municipal roles list official pay. Special requirements are excerpts from the official text. Open 'Official job page' to verify — the official source prevails.">数据来自 GC Jobs 与 Job Bank 官方开放数据。联邦公告通常不列薪资（按集体协议），省市职位列出官方薪资；特殊要求为官方原文摘录。点「官方职位页」核对，以官方为准。</div>
 
 <div class="panel" id="pFilter">
- <h4>筛选</h4>
- <div class="fg"><div class="lbl">来源</div><div class="chips" data-g="source">
-  <span class="chip on" data-v="">全部</span>
-  <span class="chip" data-v="gc-jobs">联邦</span>
-  <span class="chip" data-v="job-bank">省市</span>
+ <h4 data-en="Filter">筛选</h4>
+ <div class="fg"><div class="lbl" data-en="Source">来源</div><div class="chips" data-g="source">
+  <span class="chip on" data-v="" data-en="All">全部</span>
+  <span class="chip" data-v="gc-jobs" data-en="Federal">联邦</span>
+  <span class="chip" data-v="job-bank" data-en="Provincial / Municipal">省市</span>
  </div></div>
- <div class="fg"><div class="lbl">竞争度（基于官方申请人数）</div><div class="chips" data-g="comp">
-  <span class="chip on" data-v="">全部</span>
-  <span class="chip" data-v="low">低竞争</span>
-  <span class="chip" data-v="mid">中等</span>
-  <span class="chip" data-v="high">高竞争</span>
+ <div class="fg"><div class="lbl" data-en="Competition (based on official applicant counts)">竞争度（基于官方申请人数）</div><div class="chips" data-g="comp">
+  <span class="chip on" data-v="" data-en="All">全部</span>
+  <span class="chip" data-v="low" data-en="Low">低竞争</span>
+  <span class="chip" data-v="mid" data-en="Medium">中等</span>
+  <span class="chip" data-v="high" data-en="High">高竞争</span>
  </div></div>
- <div class="fg"><div class="lbl">招聘类型</div><div class="chips" data-g="type">
-  <span class="chip on" data-v="">全部</span>
-  <span class="chip" data-v="inv">人才库 Inventory</span>
-  <span class="chip" data-v="poster">普通招聘 Poster</span>
+ <div class="fg"><div class="lbl" data-en="Job type">招聘类型</div><div class="chips" data-g="type">
+  <span class="chip on" data-v="" data-en="All">全部</span>
+  <span class="chip" data-v="inv" data-en="Talent pool (Inventory)">人才库 Inventory</span>
+  <span class="chip" data-v="poster" data-en="Regular posting">普通招聘 Poster</span>
  </div></div>
- <div class="fg"><div class="lbl">地区</div><div class="chips" data-g="region">
-  <span class="chip on" data-v="">全部</span>__REGIONS__
+ <div class="fg"><div class="lbl" data-en="Region">地区</div><div class="chips" data-g="region">
+  <span class="chip on" data-v="" data-en="All">全部</span>__REGIONS__
  </div></div>
 </div>
 
 <div class="panel" id="pMatch">
- <h4>我的求职画像（只在本机计算，不上传、不保存）</h4>
- <div class="qrow"><label>职位代码</label><select id="mClass">
-  <option value="">不限</option>__CLASSES__
+ <h4 data-en="My job profile (computed on this device only, never uploaded or saved)">我的求职画像（只在本机计算，不上传、不保存）</h4>
+ <div class="qrow"><label data-en="Job code">职位代码</label><select id="mClass">
+  <option value="" data-en="Any">不限</option>__CLASSES__
  </select></div>
- <div class="qrow"><label>语言</label><select id="mLang">
-  <option value="">不限</option><option>English</option><option>French</option>
+ <div class="qrow"><label data-en="Language">语言</label><select id="mLang">
+  <option value="" data-en="Any">不限</option><option>English</option><option>French</option>
   <option>Bilingual</option><option>English or French</option>
  </select></div>
- <div class="qrow"><label>地区</label><select id="mRegion">
-  <option value="">不限</option>__REGIONS_OPT__
+ <div class="qrow"><label data-en="Region">地区</label><select id="mRegion">
+  <option value="" data-en="Any">不限</option>__REGIONS_OPT__
  </select></div>
- <div class="qrow"><label>经验年限</label><input type="number" id="mExp" min="0" max="40" value="0"></div>
- <div class="qrow"><label>竞争接受度</label><select id="mComp">
-  <option value="low">只想要低竞争</option>
-  <option value="mid" selected>中等也可以</option>
-  <option value="high">不在乎竞争</option>
+ <div class="qrow"><label data-en="Years of experience">经验年限</label><input type="number" id="mExp" min="0" max="40" value="0"></div>
+ <div class="qrow"><label data-en="Competition tolerance">竞争接受度</label><select id="mComp">
+  <option value="low" data-en="Low competition only">只想要低竞争</option>
+  <option value="mid" selected data-en="Medium is OK">中等也可以</option>
+  <option value="high" data-en="Any competition">不在乎竞争</option>
  </select></div>
- <div class="qrow"><button class="btn on" id="bRun">算匹配度</button>
- <button class="btn" id="bClear">清空</button></div>
+ <div class="qrow"><button class="btn on" id="bRun"><span data-en="Calculate match">算匹配度</span></button>
+ <button class="btn" id="bClear"><span data-en="Clear">清空</span></button></div>
 </div>
 
-<div id="count">__COUNT__ 个职位</div>
+<div id="count" data-en="__COUNT__ jobs">__COUNT__ 个职位</div>
 <div id="cards">__CARDS__</div>
-<div class="note">数据每日自动更新。申请人数为官方公开的累计申请量，仅供参考，不代表录取概率。
+<div class="note" data-en="Data updates automatically every day. Applicant counts are official cumulative figures, for reference only — they do not indicate hiring odds. Talent pool (Inventory) postings build a candidate roster rather than filling an immediate vacancy; check the official notice before applying. This is an unofficial tool and does not constitute career advice — the official job page always prevails.">数据每日自动更新。申请人数为官方公开的累计申请量，仅供参考，不代表录取概率。
 人才库（Inventory）职位是建立候选人名册，并非立即空缺，投递前请看清官方说明。
 本站为非官方工具，不构成求职建议，最终以官方职位页为准。</div>
 </div>
@@ -516,6 +595,32 @@ var $=function(s){return document.querySelector(s)};
 var $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s))};
 var cards=$$('#cards .card');
 var state={source:'',comp:'',type:'',region:'',q:'',match:false};
+
+// ---- 中英切换：data-en 属性承载英文文案，切回时用首次缓存的中文 ----
+var LANG='zh';
+try{LANG=localStorage.getItem('govjobs-lang')==='en'?'en':'zh'}catch(err){}
+function applyLang(){
+  var en=(LANG==='en');
+  $$('[data-en]').forEach(function(el){
+    if(el.__zh===undefined) el.__zh=el.textContent;
+    el.textContent=en?(el.getAttribute('data-en')||el.__zh):el.__zh;
+  });
+  var q=$('#q');
+  if(q){q.placeholder=en?(q.getAttribute('data-en-ph')||''):(q.__ph||(q.__ph=q.placeholder));}
+  var bl=$('#bLang'); if(bl) bl.textContent=en?'中文':'EN';
+  document.documentElement.lang=en?'en':'zh-CN';
+  var bn=$('#bNote');
+  if(bn && bn.getAttribute('aria-expanded')==='true'){
+    bn.textContent=en?'Close':'收起';
+  }
+  render();
+}
+var langBtn=$('#bLang');
+if(langBtn) langBtn.onclick=function(){
+  LANG=(LANG==='en'?'zh':'en');
+  try{localStorage.setItem('govjobs-lang',LANG)}catch(err){}
+  applyLang();
+};
 
 function togglePanel(id,btn){
   var p=$(id), open=p.classList.contains('open');
@@ -567,8 +672,9 @@ function render(){
     var ok=true;
     if(state.source && av(c,'data-source')!==state.source)ok=false;
     if(state.comp && av(c,'data-comp')!==state.comp)ok=false;
-    if(state.type==='inv' && !/人才库/.test(c.textContent))ok=false;
-    if(state.type==='poster' && /人才库/.test(c.textContent))ok=false;
+    var isInv=!!c.querySelector('.tag.inv');
+    if(state.type==='inv' && !isInv)ok=false;
+    if(state.type==='poster' && isInv)ok=false;
     if(state.region && av(c,'data-region')!==state.region)ok=false;
     if(state.q && av(c,'data-text').indexOf(state.q)<0)ok=false;
     if(!ok){c.classList.add('hide');return}
@@ -577,11 +683,11 @@ function render(){
     if(state.match){
       var sc=score(c);
       var tag=document.createElement('span');tag.className='score';
-      tag.textContent='匹配 '+sc;
+      tag.textContent=(LANG==='en'?'Match ':'匹配 ')+sc;
       c.querySelector('.tags').appendChild(tag);
     }
   });
-  $('#count').textContent=shown+' 个职位'+(state.match?'（已按匹配度排序）':'');
+  $('#count').textContent=shown+(LANG==='en'?' jobs':' 个职位')+(state.match?(LANG==='en'?' (sorted by match)':'（已按匹配度排序）'):'');
   if(state.match){
     var arr=cards.filter(function(c){return !c.classList.contains('hide')});
     arr.sort(function(a,b){return score(b)-score(a)});
@@ -599,7 +705,7 @@ $('#bClear').onclick=function(){
   $('#mExp').value='0';$('#mComp').value='mid';
   state.match=false;render();
 };
-render();
+applyLang();
 
 // 数据来源说明：标题后按钮展开/收起
 (function(){
@@ -608,7 +714,7 @@ render();
   b.onclick=function(){
     var open=n.classList.toggle('open');
     b.setAttribute('aria-expanded',open?'true':'false');
-    b.textContent=open?'收起':'说明';
+    b.textContent=open?(LANG==='en'?'Close':'收起'):(LANG==='en'?'Info':'说明');
     if(open) b.classList.add('on'); else b.classList.remove('on');
   };
 })();
@@ -629,7 +735,10 @@ if(!isStandalone){
     // iOS 无 beforeinstallprompt，只能引导用户走 Safari「分享 → 添加到主屏幕」
     try{
       if(!localStorage.getItem('govjobs-tip-seen')){
-        $('#tipText').innerHTML='装到主屏：点底部 <b>分享</b> 按钮 → <b>添加到主屏幕</b>'+String.fromCharCode(10)+'下次从桌面图标打开，全屏、不经过微信。';
+        var tip=(LANG==='en')
+          ?'Add to home screen: tap the <b>Share</b> button → <b>Add to Home Screen</b>'+String.fromCharCode(10)+'Then open from the home icon — full screen, no browser bars.'
+          :'装到主屏：点底部 <b>分享</b> 按钮 → <b>添加到主屏幕</b>'+String.fromCharCode(10)+'下次从桌面图标打开，全屏、不经过微信。';
+        $('#tipText').innerHTML=tip;
         $('#tip').style.display='block';
         localStorage.setItem('govjobs-tip-seen','1');
       }
@@ -638,7 +747,7 @@ if(!isStandalone){
   var bi=$('#bInstall');
   if(bi) bi.onclick=function(){
     if(deferredPrompt){deferredPrompt.prompt();deferredPrompt.userChoice.then(function(){deferredPrompt=null;bi.style.display='none'})}
-    else{tipShow('请用浏览器菜单里的「添加到主屏幕 / 安装应用」把他装到桌面。')}
+    else{tipShow(LANG==='en'?'Use your browser menu → "Add to Home Screen" / "Install app" to put it on your home screen.':'请用浏览器菜单里的「添加到主屏幕 / 安装应用」把他装到桌面。')}
   };
 }
 function tipShow(msg){
