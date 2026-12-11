@@ -419,7 +419,9 @@ def ai_match_tags(items, key, batch=4, _pass=1):
         "\"sec\":安全审查要求(原文短语,没有写空),"
         "\"skills\":[3-5个英文技能关键词],"
         "\"duties\":一句话中文职责摘要(50字内),"
-        "\"fit\":适合哪类人(中文,30字内)}\n"
+        "\"duties_en\":the same duty summary in English(within 90 chars),"
+        "\"fit\":适合哪类人(中文,30字内),"
+        "\"fit_en\":the same fit description in English(within 60 chars)}\n"
         "只输出 JSON 数组，不要其他文字。\n\n")
     order = _gemini_models(key) or GEMINI_MODELS
     ok = 0
@@ -457,7 +459,9 @@ def ai_match_tags(items, key, batch=4, _pass=1):
                             "sec": (row.get("sec") or "").strip(),
                             "skills": [str(x) for x in (row.get("skills") or [])][:6],
                             "duties": (row.get("duties") or "").strip(),
+                            "duties_en": (row.get("duties_en") or "").strip(),
                             "fit": (row.get("fit") or "").strip(),
+                            "fit_en": (row.get("fit_en") or "").strip(),
                         }
                         ok += 1
                 break

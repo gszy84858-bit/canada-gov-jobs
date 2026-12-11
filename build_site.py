@@ -157,6 +157,31 @@ ZH_REVERSE.update({
     "英语": "English", "法语": "French", "英语或法语": "English or French",
 })
 
+# 规则提取出来的展示值 → 英文，供英文模式切换（这些值本身是中文硬编码在抓取脚本里）
+DATA_EN = {
+    "多种语言要求（见官方页）": "Multiple language requirements (see official notice)",
+    "公告未列明（按集体协议）": "Not listed (per collective agreement)",
+    "加班/轮班": "Overtime / shift work",
+    "周末工作": "Weekend work",
+    "偏远/出差": "Remote / travel",
+    "夜班": "Night shift",
+    "轮班": "Shift work",
+    "加班": "Overtime",
+    "需驾照": "Driver's licence required",
+    "弹性工时": "Flexible hours",
+    "需证书": "Certification required",
+    "体力要求": "Physical demands",
+    "（Job Bank 未提供雇主名）": "(Employer not provided by Job Bank)",
+}
+
+
+def den(text):
+    """把已知中文数据值包成可切换 span；未知则原样返回（保持中文，不谎译）。"""
+    en = DATA_EN.get(text) or ZH_REVERSE.get(text) or UI.get(text)
+    if en and en != text:
+        return '<span data-en="%s">%s</span>' % (esc(en), esc(text))
+    return esc(text)
+
 
 def ispan(text):
     """把中文文案包成可切换的 span，en 文案从 UI 查；查不到则留原文。"""
@@ -170,11 +195,11 @@ def card(j, idx):
     if j.get("classification"):
         meta.append(ispan("职位代码") + " " + esc(j["classification"]))
     if j.get("language"):
-        meta.append(ispan("语言") + " " + esc(j["language"]))
+        meta.append(ispan("语言") + " " + den(j["language"]))
     if j.get("region"):
         meta.append(esc(j["region"]))
     if j.get("org"):
-        meta.append(esc(j["org"]))
+        meta.append(den(j["org"]))
     # 竞争度标签也做成可切换（值来自 competition()）
     comp_en = {"low": "Low", "mid": "Medium", "high": "High", "": "Unknown"}.get(cls, comp_label)
     tags = ('<span class="tag %s"><span data-en="%s">%s</span></span>' % (cls, esc(comp_en), esc(comp_label))) if cls else ""
@@ -201,8 +226,10 @@ def card(j, idx):
             if len(s) > 105:
                 s = s[:105].rsplit(" ", 1)[0] + "…（详见官方页）"
             cls = ' class="full"' if full else ""
-            en_val = esc(raw) if raw else esc(ZH_REVERSE.get(s, ""))
-            v_html = ('<span class="v" data-en="%s">%s</span>' % (en_val, esc(s))) if en_val else ('<span class="v">%s</span>' % esc(s))
+            han = re.compile(r"[\u4e00-\u9fff]")
+            raw_ok = raw and not han.search(str(raw))  # raw 若是中文则不可用
+            en_val = (raw_ok and str(raw)) or DATA_EN.get(s) or ZH_REVERSE.get(s) or UI.get(s)
+            v_html = ('<span class="v" data-en="%s">%s</span>' % (esc(en_val), esc(s))) if en_val else ('<span class="v">%s</span>' % esc(s))
             facts.append('<div%s><span class="k">%s</span>%s</div>'
                          % (cls, ispan(k), v_html))
 
@@ -236,9 +263,9 @@ def card(j, idx):
 
     pills = []
     if req.get("security"):
-        pills.append('<span class="pill sec">%s · %s</span>' % (ispan("安全审查"), esc(req["security"])))
+        pills.append('<span class="pill sec">%s · %s</span>' % (ispan("安全审查"), den(req["security"])))
     for t in (req.get("work_tags") or j.get("work_conditions") or [])[:5]:
-        pills.append('<span class="pill">%s</span>' % esc(t))
+        pills.append('<span class="pill">%s</span>' % den(t))
     pills_html = '<div class="pills">%s</div>' % "".join(pills) if pills else ""
 
     cond_html = ""
@@ -262,11 +289,26 @@ def card(j, idx):
             ddline = ('<span data-en="Closes %s">截止 %s</span>' % (esc(j["close_date"]), esc(j["close_date"])))
 
     mt = j.get("match_tags") or {}
+
+    def aitext(zh_text, en_text, fallback):
+        """AI 文案：有英文版则随语言切换；老数据没英文版则英文模式退回官方原文摘要。"""
+        if not zh_text:
+            return ""
+        if en_text:
+            return '<span data-en="%s">%s</span>' % (esc(en_text), esc(zh_text))
+        # 兼容旧数据：没有 AI 英文版时，英文模式显示官方原文片段，不露中文
+        fb = esc((fallback or "")[:150])
+        if fb:
+            return '<span data-en="%s">%s</span>' % (fb, esc(zh_text))
+        return esc(zh_text)
+
     fit = ""
     if mt.get("duties"):
-        fit = '<div class="aiduty">' + ispan("匹配解读：") + esc(mt["duties"]) + '</div>'
+        src = (j.get("noc_name") or "") + " " + " ".join(req.get("work_tags") or j.get("work_conditions") or [])
+        fit = '<div class="aiduty">' + ispan("匹配解读：") + aitext(mt["duties"], mt.get("duties_en"), src) + '</div>'
     if mt.get("fit"):
-        fit += '<div class="aifit">' + ispan("适合：") + esc(mt["fit"]) + '</div>'
+        src2 = (j.get("noc_name") or "") + " " + " ".join([x for x in (j.get("education"), j.get("experience")) if x])
+        fit += '<div class="aifit">' + ispan("适合：") + aitext(mt["fit"], mt.get("fit_en"), src2) + '</div>'
 
     # 省市职位来自 Job Bank 月度快照，可能已下架：如实标注，并给实时搜索入口
     stale = ""
