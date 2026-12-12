@@ -506,8 +506,16 @@ max-height:calc(100vh - var(--barh,48px) - 14px);overflow-y:auto;
 box-shadow:0 6px 18px rgba(0,0,0,.12)}
 .panel.open{display:block}
 .panel h4{margin:0 0 9px;font-size:13px;font-weight:500}
-.fg{margin-bottom:9px}
+.fg{margin-bottom:6px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--bg)}
 .fg .lbl{font-size:12px;color:var(--mut);margin-bottom:4px}
+.fgt{width:100%;display:flex;align-items:center;gap:8px;padding:7px 10px;font-size:12.5px;
+background:transparent;border:0;color:var(--fg);cursor:pointer;text-align:left;font-family:inherit}
+.fgt .fgv{margin-left:auto;color:var(--acc);font-size:12px;max-width:55%;overflow:hidden;
+text-overflow:ellipsis;white-space:nowrap}
+.fgt .fga{font-size:10px;color:var(--mut);transition:transform .15s}
+.fg.open .fga{transform:rotate(180deg)}
+.fgbody{display:none;padding:2px 10px 9px}
+.fg.open .fgbody{display:block}
 .chips{display:flex;gap:5px;flex-wrap:wrap}
 .chip{padding:4px 9px;font-size:12px;border:1px solid var(--line);border-radius:14px;
 background:var(--bg);color:var(--fg);cursor:pointer;white-space:nowrap}
@@ -594,26 +602,25 @@ border-top:1px solid var(--line);padding-top:12px}
 <div class="note" id="dataNote" data-en="Data comes from official GC Jobs and Job Bank open datasets. Federal postings usually omit salary (set by collective agreement); provincial/municipal roles list official pay. Special requirements are excerpts from the official text. Open 'Official job page' to verify — the official source prevails.">数据来自 GC Jobs 与 Job Bank 官方开放数据。联邦公告通常不列薪资（按集体协议），省市职位列出官方薪资；特殊要求为官方原文摘录。点「官方职位页」核对，以官方为准。</div>
 
 <div class="panel" id="pFilter">
- <h4 data-en="Filter">筛选</h4>
- <div class="fg"><div class="lbl" data-en="Source">来源</div><div class="chips" data-g="source">
+ <div class="fg"><button type="button" class="fgt" aria-expanded="false"><span data-en="Source">来源</span><span class="fgv"></span><span class="fga">▾</span></button><div class="fgbody"><div class="chips" data-g="source">
   <span class="chip on" data-v="" data-en="All">全部</span>
   <span class="chip" data-v="gc-jobs" data-en="Federal">联邦</span>
   <span class="chip" data-v="job-bank" data-en="Provincial / Municipal">省市</span>
- </div></div>
- <div class="fg"><div class="lbl" data-en="Competition (based on official applicant counts)">竞争度（基于官方申请人数）</div><div class="chips" data-g="comp">
+ </div></div></div>
+ <div class="fg"><button type="button" class="fgt" aria-expanded="false"><span data-en="Competition">竞争度</span><span class="fgv"></span><span class="fga">▾</span></button><div class="fgbody"><div class="chips" data-g="comp">
   <span class="chip on" data-v="" data-en="All">全部</span>
   <span class="chip" data-v="low" data-en="Low">低竞争</span>
   <span class="chip" data-v="mid" data-en="Medium">中等</span>
   <span class="chip" data-v="high" data-en="High">高竞争</span>
- </div></div>
- <div class="fg"><div class="lbl" data-en="Job type">招聘类型</div><div class="chips" data-g="type">
+ </div></div></div>
+ <div class="fg"><button type="button" class="fgt" aria-expanded="false"><span data-en="Job type">招聘类型</span><span class="fgv"></span><span class="fga">▾</span></button><div class="fgbody"><div class="chips" data-g="type">
   <span class="chip on" data-v="" data-en="All">全部</span>
   <span class="chip" data-v="inv" data-en="Talent pool (Inventory)">人才库 Inventory</span>
   <span class="chip" data-v="poster" data-en="Regular posting">普通招聘 Poster</span>
- </div></div>
- <div class="fg"><div class="lbl" data-en="Region">地区</div><div class="chips" data-g="region">
+ </div></div></div>
+ <div class="fg"><button type="button" class="fgt" aria-expanded="false"><span data-en="Region">地区</span><span class="fgv"></span><span class="fga">▾</span></button><div class="fgbody"><div class="chips" data-g="region">
   <span class="chip on" data-v="" data-en="All">全部</span>__REGIONS__
- </div></div>
+ </div></div></div>
 </div>
 
 <div class="panel" id="pMatch">
@@ -678,6 +685,7 @@ function applyLang(){
   if(bn && bn.getAttribute('aria-expanded')==='true'){
     bn.textContent=en?'Close':'收起';
   }
+  syncFgv();
   measureBar();
   render();
 }
@@ -693,9 +701,44 @@ function togglePanel(id,btn){
   $$('.panel').forEach(function(x){x.classList.remove('open')});
   $$('.bar .btn').forEach(function(x){x.classList.remove('on')});
   if(!open){p.classList.add('open');btn.classList.add('on')}
+  return !open;
 }
-$('#bFilter').onclick=function(){togglePanel('#pFilter',this)};
+// 每个筛选组收成一个按钮：点开才显示里面的选项（手风琴，一次只开一个）
+function syncFgv(){
+  $$('#pFilter .fg').forEach(function(fg){
+    var on=fg.querySelector('.chip.on'), v=fg.querySelector('.fgv');
+    if(v && on){
+      v.textContent=(LANG==='en')?(on.getAttribute('data-en')||on.textContent):(on.__zh||on.textContent);
+    }
+  });
+}
+function resetFilters(){
+  state.source='';state.comp='';state.type='';state.region='';state.q='';state.match=false;
+  $$('.chips').forEach(function(box){
+    Array.prototype.forEach.call(box.children,function(c){c.classList.remove('on')});
+    var first=box.querySelector('.chip[data-v=""]'); if(first)first.classList.add('on');
+  });
+  var qi=$('#q'); if(qi)qi.value='';
+  ['#mClass','#mLang','#mRegion','#mComp'].forEach(function(id){var el=$(id);if(el)el.value=id==='#mComp'?'mid':''});
+  var me=$('#mExp'); if(me)me.value='0';
+  syncFgv(); measureBar(); render();
+}
+$('#bFilter').onclick=function(){
+  var opened=togglePanel('#pFilter',this);
+  if(!opened) resetFilters();   // 面板本来就开着 → 再点即收起并清空、恢复全部职位
+};
 $('#bMatch').onclick=function(){togglePanel('#pMatch',this)};
+
+$$('#pFilter .fgt').forEach(function(btn){
+  btn.onclick=function(){
+    var fg=btn.parentNode, willOpen=!fg.classList.contains('open');
+    $$('#pFilter .fg').forEach(function(x){
+      x.classList.remove('open');var b=x.querySelector('.fgt');if(b)b.setAttribute('aria-expanded','false');
+    });
+    if(willOpen){fg.classList.add('open');btn.setAttribute('aria-expanded','true')}
+    measureBar();
+  };
+});
 
 $$('.chips').forEach(function(box){
   box.onclick=function(e){
@@ -704,6 +747,7 @@ $$('.chips').forEach(function(box){
     Array.prototype.forEach.call(box.children,function(c){c.classList.remove('on')});
     t.classList.add('on');
     state[box.getAttribute('data-g')]=t.getAttribute('data-v');
+    syncFgv();
     render();
   };
 });
