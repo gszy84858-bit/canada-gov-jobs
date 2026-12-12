@@ -215,6 +215,9 @@ def card(j, idx):
         lo = money(j.get("salary_min"), j.get("salary_per"))
         hi = money(j.get("salary_max"), j.get("salary_per"))
         salary = "%s – %s" % (lo, hi) if lo and hi and lo != hi else (lo or hi)
+    elif j.get("salary_text"):
+        # 实时搜索源直接给出薪资原文（英文），数字无需翻译，两种语言都显示原文
+        salary = j["salary_text"]
 
     req = j.get("requirements") or {}
     facts = []
@@ -309,9 +312,10 @@ def card(j, idx):
         cls2, body2 = aitext(mt["fit"], mt.get("fit_en"))
         fit += '<div class="aifit%s">%s%s</div>' % (cls2, ispan("适合："), body2)
 
-    # 省市职位来自 Job Bank 月度快照，可能已下架：如实标注，并给实时搜索入口
+    # 省市职位来自 Job Bank 实时在招搜索，且已验活，无需"可能已下架"提示。
+    # 仅当确为旧月度快照来源（带 _snapshot 标记）时才标注。
     stale = ""
-    if j.get("source") == "job-bank":
+    if j.get("source") == "job-bank" and j.get("_snapshot"):
         q = quote(j.get("title", "")[:80])
         live = "https://www.jobbank.gc.ca/jobsearch/jobsearch?searchstring=" + q
         stale = ('<div class="stale">⚠ <span data-en="Last month\'s data — job may have expired · ">'

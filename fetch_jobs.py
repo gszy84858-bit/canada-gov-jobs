@@ -262,6 +262,119 @@ def parse_jobbank(raw, cfg):
     return out
 
 
+# ---------------------------------------------------------------- 源 2b：Job Bank 实时搜索
+
+JOBBANK_SEARCH = "https://www.jobbank.gc.ca/jobsearch/jobsearch"
+
+
+def parse_jobbank_live(max_pages=30, timeout=40):
+    """从 Job Bank 实时搜索抓当前在招的省/市政府职位。
+
+    fet=4 → Provincial and territorial governments；fet=5 → Municipal governments。
+    搜索页是官方实时系统（与月度历史快照不同），按发布日期倒序，每页 25 条，
+    总数在 <span id="results-count">。卡片字段齐全，直接解析，无需详情页。
+    """
+    out = []
+    for fet, level in (("4", "provincial"), ("5", "municipal")):
+        page, total_pages, seen = 1, 1, set()
+        while page <= total_pages and page <= max_pages:
+            url = "%s?fet=%s&sort=D&page=%d" % (JOBBANK_SEARCH, fet, page)
+            try:
+                html = http_text(url, timeout=timeout)
+            except Exception as e:
+                print("  实时搜索 fet=%s page=%d 抓取失败: %s" % (fet, page, e), flush=True)
+                break
+            if page == 1:
+                m = re.search(r'id="results-count">(\d+)', html)
+                total = int(m.group(1)) if m else 0
+                total_pages = max(1, (total + 24) // 25)
+                print("  fet=%s (%s) 在招 %d 条 / %d 页" %
+                      (fet, level, total, total_pages), flush=True)
+            # 逐张卡片解析
+            cards = re.findall(r'<article id="article-\d+".*?</article>', html, re.S)
+            for card in cards:
+                j = _parse_live_card(card, level)
+                if j and j["id"] not in seen:
+                    seen.add(j["id"])
+                    out.append(j)
+            page += 1
+            if page <= total_pages:
+                time.sleep(0.3)  # 温和限速
+    return out
+
+
+def _parse_live_card(card, level):
+    """解析一张 Job Bank 实时搜索结果卡片。"""
+    def txt(pattern, default=""):
+        m = re.search(pattern, card, re.S)
+        return unescape(re.sub(r"<[^>]+>", "", m.group(1))).strip() if m else default
+
+    mid = re.search(r'jobposting/(\d+)', card)
+    if not mid:
+        return None
+    jid = mid.group(1)
+    title = txt(r'<span class="noctitle">(.*?)</span>')
+    if not title:
+        return None
+    posted = txt(r'<li class="date">(.*?)</li>')
+    business = txt(r'<li class="business">(.*?)</li>')
+    loc = txt(r'<li class="location">.*?</span>\s*(?:<span[^>]*>[^<]*</span>\s*)?(.*?)</li>')
+    salary = txt(r'<li class="salary">(.*?)</li>')
+    salary = re.sub(r"^Salary\s*", "", salary).strip()
+    # 地点形如 "Pictou (NS)"，拆出城市和省代码
+    city, region = "", ""
+    lm = re.match(r"(.*?)\s*\(([A-Z]{2})\)", loc)
+    if lm:
+        city, region = lm.group(1).strip(), PROV_CODES.get(lm.group(2), lm.group(2))
+    else:
+        city = loc
+    return {
+        "id": "jb-" + jid,
+        "source": "job-bank",
+        "level": level,
+        "region": region,
+        "city": city,
+        "org": business or "（Job Bank 未提供雇主名）",
+        "org_code": "",
+        "title": title,
+        "title_fr": "",
+        "classification": "",
+        "noc": "",
+        "noc_name": "",
+        "open_date": posted,
+        "close_date": "",
+        "ad_type": "",
+        "program": "",
+        "language": "",
+        "salary_min": "",
+        "salary_max": "",
+        "salary_per": "",
+        "salary_text": salary,
+        "education": "",
+        "experience": "",
+        "hours_min": "",
+        "hours_max": "",
+        "hours_per": "",
+        "term": "",
+        "vacancies": "",
+        "work_conditions": [],
+        "applicants": None,
+        "status": "open",
+        "url": "https://www.jobbank.gc.ca/jobsearch/jobposting/" + jid,
+        "detail_fetched": False,
+        "match_tags": {},
+    }
+
+
+PROV_CODES = {
+    "AB": "Alberta", "BC": "British Columbia", "MB": "Manitoba",
+    "NB": "New Brunswick", "NL": "Newfoundland and Labrador", "NS": "Nova Scotia",
+    "NT": "Northwest Territories", "NU": "Nunavut", "ON": "Ontario",
+    "PE": "Prince Edward Island", "QC": "Quebec", "SK": "Saskatchewan",
+    "YT": "Yukon",
+}
+
+
 # ---------------------------------------------------------------- 阶段2：详情页 + AI
 
 def fetch_detail(job, timeout=35):
@@ -572,21 +685,27 @@ def main():
     gc = parse_gcjobs(raw)
     print("  → 有效联邦职位 %d 条" % len(gc))
 
-    print("=== 抓取 Job Bank 月度开放数据 ===")
-    name, url = find_latest_resource(src["job-bank"]["dataset_id"], src["job-bank"]["resource_hint"])
-    print("  最新资源:", name[:70])
-    raw = http_get(url, timeout=180)
-    save_snapshot("jobbank.csv", raw)
-    jb = parse_jobbank(raw, cfg)
-    print("  → 有效政府类职位 %d 条" % len(jb))
+    print("=== 抓取 Job Bank 实时在招（省 / 市政府）===")
+    jb = parse_jobbank_live()
+    print("  → 实时在招省市职位 %d 条" % len(jb))
+    if not jb:
+        # 实时搜索整体失败时，退回月度开放数据兜底，避免站点空白
+        print("  实时搜索无结果，回退月度开放数据（含验活）...")
+        name, url = find_latest_resource(src["job-bank"]["dataset_id"],
+                                         src["job-bank"]["resource_hint"])
+        raw = http_get(url, timeout=180)
+        save_snapshot("jobbank.csv", raw)
+        jb = parse_jobbank(raw, cfg)
+        print("  → 月度兜底职位 %d 条" % len(jb))
 
     # 实时验活：确定已下架的省市职位直接剔除，不留给用户在网页上点空链接
     if os.environ.get("SKIP_VERIFY", "").strip() != "1":
         gc_jb, removed_dead = drop_expired(gc + jb)
-        print("  → 验活后剩 %d 条（联邦 %d + 省市 %d）" %
+        print("  → 验活后剩 %d 条（联邦 %d + 省市 %d，剔除过期 %d）" %
               (len(gc_jb),
                sum(1 for j in gc_jb if j["source"] == "gc-jobs"),
-               sum(1 for j in gc_jb if j["source"] == "job-bank")))
+               sum(1 for j in gc_jb if j["source"] == "job-bank"),
+               removed_dead))
         jb = [j for j in gc_jb if j["source"] == "job-bank"]
 
     jobs = gc + jb
