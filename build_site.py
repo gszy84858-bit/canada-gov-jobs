@@ -477,7 +477,11 @@ border-radius:6px;padding:4px 9px;font-size:12px;white-space:nowrap}
 .bar .btn.on{background:#fff;color:#1f3a5f}
 .bar .btn.inst{border-color:#8ab4e0;background:rgba(138,180,224,.2)}
 .bar .btn.lang{border-color:rgba(255,255,255,.7)}
-@media(max-width:600px){.brand{display:none}.bar .btn{padding:4px 7px;font-size:11.5px}}
+.cntbar{flex:0 0 auto;font-size:12px;line-height:1.4;padding:3px 7px;border-radius:7px;
+background:rgba(255,255,255,.16);color:#fff;white-space:nowrap;font-variant-numeric:tabular-nums}
+.cntbar b{font-weight:600}
+@media(max-width:600px){.brand{display:none}.bar .btn{padding:4px 7px;font-size:11.5px}
+ .cntbar{font-size:11px;padding:3px 6px}}
 .wrap{max-width:760px;margin:0 auto;padding:16px 16px 70px}
 #tip{display:none;position:fixed;left:12px;right:12px;bottom:12px;z-index:60;
 background:#1f3a5f;color:#fff;border-radius:10px;padding:12px 14px;font-size:13px;
@@ -573,6 +577,7 @@ border-top:1px solid var(--line);padding-top:12px}
 <div class="bar">
  <span class="brand" data-en="Government Jobs">政府职位</span>
  <input type="search" id="q" placeholder="搜索职位 / 机构 / 代码" data-en-ph="Search jobs / agencies / codes" autocomplete="off">
+ <span class="cntbar" id="cntBar" title="筛选结果 / 总数"><b>__COUNT__</b>/__COUNT__</span>
  <button class="btn" id="bFilter"><span data-en="Filter">筛选</span></button>
  <button class="btn" id="bMatch"><span data-en="Match">匹配</span></button>
  <button class="btn inst" id="bInstall"><span data-en="Install">安装</span></button>
@@ -744,7 +749,11 @@ function render(){
       c.querySelector('.tags').appendChild(tag);
     }
   });
-  $('#count').textContent=shown+(LANG==='en'?' jobs':' 个职位')+(state.match?(LANG==='en'?' (sorted by match)':'（已按匹配度排序）'):'');
+  var cntText=shown+(LANG==='en'?' jobs':' 个职位')+(state.match?(LANG==='en'?' (sorted by match)':'（已按匹配度排序）'):'');
+  $('#count').textContent=cntText;
+  // 顶栏常驻徽章：滚动时也能看到筛选结果数（蓝色数字=当前结果，灰色=总数）
+  var cb=$('#cntBar');
+  if(cb){cb.innerHTML='<b>'+shown+'</b>/'+cards.length;cb.title=(LANG==='en'?'Filtered':'筛选结果')+' '+shown+' / '+cards.length;}
   if(state.match){
     var arr=cards.filter(function(c){return !c.classList.contains('hide')});
     arr.sort(function(a,b){return score(b)-score(a)});

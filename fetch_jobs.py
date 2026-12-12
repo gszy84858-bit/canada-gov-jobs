@@ -499,6 +499,64 @@ def diff_changes(jobs, prev):
     return {"date": TODAY, "new": new, "removed": gone}
 
 
+# ---------------------------------------------------------------- 职位验活
+
+def job_alive(url, timeout=15):
+    """实时核实职位是否还在招。
+    返回 True=确定在招 / None=不确定（保守保留）/ False=确定已过期。
+    判定依据只认官方明确信号：HTTP 410、跳 jobpostingexpired 页 = 确定过期；
+    明确 200 且页面不含 expired 标识 = 确定在招；网络错误/超时/其他 = 不确定。
+    """
+    if not url or "/jobposting/" not in url:
+        return None  # 搜索页等非具体职位链接，不判断
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+    opener = urllib.request.build_opener(NoRedirect)
+    req = urllib.request.Request(url, headers={
+        "User-Agent": UA, "Accept-Language": "en-CA,en;q=0.9"})
+    code, loc, body = None, "", ""
+    try:
+        try:
+            r = opener.open(req, timeout=timeout)
+            code = r.status
+            loc = r.headers.get("Location", "")
+            body = r.read(200000).decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            code = e.code
+            loc = e.headers.get("Location", "")
+            body = e.read(200000).decode("utf-8", "replace")
+    except Exception:
+        return None  # 网络/超时一律保守保留，绝不误删
+    if code == 410 or "jobpostingexpired" in loc.lower():
+        return False
+    if code == 200 and "jobpostingexpired" not in url.lower():
+        low = body.lower()
+        if "jobpostingexpired" in low or "this job posting has expired" in low:
+            return False
+        return True
+    return None
+
+
+def drop_expired(jobs, max_workers=6):
+    """对职位逐条验活，剔除确定过期的；不确定的保留。低并发、限时，避免拖慢 CI。"""
+    from concurrent.futures import ThreadPoolExecutor
+    jb = [j for j in jobs if j.get("source") == "job-bank"
+          and "/jobposting/" in j.get("url", "")]
+    if not jb:
+        return jobs, 0
+    print("  实时验活 %d 条省市职位（低并发）..." % len(jb), flush=True)
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        results = list(ex.map(lambda j: job_alive(j["url"]), jb))
+    dead = {j["id"] for j, alive in zip(jb, results) if alive is False}
+    alive_n = sum(1 for a in results if a is True)
+    unsure_n = sum(1 for a in results if a is None)
+    kept = [j for j in jobs if j["id"] not in dead]
+    print("  → 确定在招 %d / 确定过期剔除 %d / 不确定保留 %d" %
+          (alive_n, len(dead), unsure_n), flush=True)
+    return kept, len(dead)
+
+
 # ---------------------------------------------------------------- 主流程
 
 def main():
@@ -521,6 +579,15 @@ def main():
     save_snapshot("jobbank.csv", raw)
     jb = parse_jobbank(raw, cfg)
     print("  → 有效政府类职位 %d 条" % len(jb))
+
+    # 实时验活：确定已下架的省市职位直接剔除，不留给用户在网页上点空链接
+    if os.environ.get("SKIP_VERIFY", "").strip() != "1":
+        gc_jb, removed_dead = drop_expired(gc + jb)
+        print("  → 验活后剩 %d 条（联邦 %d + 省市 %d）" %
+              (len(gc_jb),
+               sum(1 for j in gc_jb if j["source"] == "gc-jobs"),
+               sum(1 for j in gc_jb if j["source"] == "job-bank")))
+        jb = [j for j in gc_jb if j["source"] == "job-bank"]
 
     jobs = gc + jb
     # 稳定排序：联邦优先 → 截止日近的优先 → 申请人数少的优先
