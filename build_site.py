@@ -28,6 +28,30 @@ def esc(s):
     return escape(str(s or ""), quote=True)
 
 
+def annual_salary(text):
+    """把职位薪资文本规一化成年薪数字（用于最低薪资匹配）。解析失败返回 0。"""
+    if not text:
+        return 0
+    t = str(text).lower()
+    nums = re.findall(r"[\d,]+(?:\.\d+)?", t.replace(",", ""))
+    if not nums:
+        return 0
+    try:
+        v = float(nums[0])
+    except ValueError:
+        return 0
+    if "hour" in t:
+        v *= 2080
+    elif "biweek" in t:
+        v *= 26
+    elif "week" in t:
+        v *= 52
+    elif "month" in t:
+        v *= 12
+    # 年薪或按任期(contract)不换算；取区间下限作为保守年薪
+    return int(v)
+
+
 def money(v, per=""):
     """薪资显示：时薪保留小数，年薪取整。"""
     if not v:
@@ -323,7 +347,7 @@ def card(j, idx):
                  '<a href="%s" target="_blank" rel="noopener"><span data-en="Search current openings on Job Bank ↗">'
                  '在 Job Bank 搜当前在招 ↗</span></a></div>' % esc(live))
 
-    return """<article class="card" id="%s" data-text="%s" data-source="%s" data-level="%s" data-comp="%s" data-class="%s" data-lang="%s" data-region="%s" data-exp="%s" data-edu="%s">
+    return """<article class="card" id="%s" data-text="%s" data-source="%s" data-level="%s" data-comp="%s" data-class="%s" data-lang="%s" data-region="%s" data-exp="%s" data-edu="%s" data-salary="%d">
 <div class="tags">%s</div>
 <h3>%s</h3>
 <div class="meta">%s</div>
@@ -345,7 +369,7 @@ def card(j, idx):
         esc(j.get("source", "")), esc(j.get("level", "")), esc(cls),
         esc(j.get("classification", "").split(",")[0][:3]),
         esc(req.get("language") or j.get("language", "")), esc(j.get("region", "")),
-        esc(str(mt.get("exp", 0))), esc(mt.get("edu", "")),
+        esc(str(mt.get("exp", 0))), esc(mt.get("edu", "")), annual_salary(salary),
         tags, esc(j.get("title", "")), " · ".join(meta),
         ("<div class=\"salary\">" + ispan("薪资") + " " + esc(salary) + "</div>") if salary else "",
         facts_html, pills_html, cond_html, fit, stale, ddline, esc(j.get("url", "#")),
@@ -525,6 +549,8 @@ background:var(--bg);color:var(--fg);cursor:pointer;white-space:nowrap}
 .qrow select,.qrow input[type=number]{padding:6px 8px;font-size:13px;border:1px solid var(--line);
 border-radius:7px;background:var(--card);color:var(--fg);font-family:inherit;max-width:100%}
 .qrow select{flex:1;min-width:140px}
+.qrow input[type=text]{flex:1;min-width:140px;padding:6px 8px;font-size:13px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--fg);font-family:inherit}
+.mga{font-size:11px;color:var(--acc);margin:11px 0 4px;padding-top:8px;border-top:1px solid var(--line);font-weight:500}
 #count{font-size:12px;color:var(--mut);margin:12px 0 7px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:11px;
 padding:13px 14px;margin-bottom:10px;scroll-margin-top:calc(var(--barh,48px) + 14px)}
@@ -625,17 +651,40 @@ border-top:1px solid var(--line);padding-top:12px}
 
 <div class="panel" id="pMatch">
  <h4 data-en="My job profile (computed on this device only, never uploaded or saved)">我的求职画像（只在本机计算，不上传、不保存）</h4>
- <div class="qrow"><label data-en="Job code">职位代码</label><select id="mClass">
-  <option value="" data-en="Any">不限</option>__CLASSES__
+ <div class="mga" data-en="Personal situation · from official data">个人情况 · 官方数据提供</div>
+ <div class="qrow"><label data-en="Government level">政府层级</label><select id="mLevel">
+  <option value="" data-en="Any">不限</option>
+  <option value="federal" data-en="Federal">联邦</option>
+  <option value="provincial" data-en="Provincial">省级</option>
+  <option value="municipal" data-en="Municipal">市级</option>
+ </select></div>
+ <div class="qrow"><label data-en="Region">地区</label><select id="mRegion">
+  <option value="" data-en="Any">不限</option>__REGIONS_OPT__
  </select></div>
  <div class="qrow"><label data-en="Language">语言</label><select id="mLang">
   <option value="" data-en="Any">不限</option><option>English</option><option>French</option>
   <option>Bilingual</option><option>English or French</option>
  </select></div>
- <div class="qrow"><label data-en="Region">地区</label><select id="mRegion">
-  <option value="" data-en="Any">不限</option>__REGIONS_OPT__
+ <div class="qrow"><label data-en="Job code">职位代码</label><select id="mClass">
+  <option value="" data-en="Any">不限</option>__CLASSES__
  </select></div>
- <div class="qrow"><label data-en="Years of experience">经验年限</label><input type="number" id="mExp" min="0" max="40" value="0"></div>
+ <div class="mga" data-en="Education & experience · partial postings only, for reference">教育与经历 · 部分职位提供，仅供参考</div>
+ <div class="qrow"><label data-en="Education">最高学历</label><select id="mEdu">
+  <option value="" data-en="Any">不限</option>
+  <option value="highschool" data-en="High school">高中</option>
+  <option value="college" data-en="College / diploma">大专</option>
+  <option value="bachelor" data-en="Bachelor's">本科</option>
+  <option value="master" data-en="Master's+">硕士及以上</option>
+ </select></div>
+ <div class="qrow"><label data-en="Years of experience">工作年限</label><input type="number" id="mExp" min="0" max="40" value="0"></div>
+ <div class="qrow"><label data-en="My field / skills">我的专业/技能</label><input type="text" id="mKeys" data-en-ph="e.g. nurse, accounting, IT" placeholder="如 护士、会计、IT（逗号分隔）" autocomplete="off"></div>
+ <div class="mga" data-en="Preferences · fine-tune the shortlist">求职偏好 · 进一步缩小范围</div>
+ <div class="qrow"><label data-en="Min. annual salary (C$)">最低年薪(加元)</label><input type="number" id="mSalary" min="0" step="1000" value="0" placeholder="0"></div>
+ <div class="qrow"><label data-en="Job type">招聘类型</label><select id="mType">
+  <option value="" data-en="Any">不限</option>
+  <option value="poster" data-en="Regular posting">普通招聘</option>
+  <option value="inv" data-en="Talent pool (Inventory)">人才库 Inventory</option>
+ </select></div>
  <div class="qrow"><label data-en="Competition tolerance">竞争接受度</label><select id="mComp">
   <option value="low" data-en="Low competition only">只想要低竞争</option>
   <option value="mid" selected data-en="Medium is OK">中等也可以</option>
@@ -679,6 +728,8 @@ function applyLang(){
   });
   var q=$('#q');
   if(q){q.placeholder=en?(q.getAttribute('data-en-ph')||''):(q.__ph||(q.__ph=q.placeholder));}
+  var mk=$('#mKeys');
+  if(mk){mk.placeholder=en?(mk.getAttribute('data-en-ph')||''):(mk.__ph||(mk.__ph=mk.placeholder));}
   var bl=$('#bLang'); if(bl) bl.textContent=en?'中文':'EN';
   document.documentElement.lang=en?'en':'zh-CN';
   var bn=$('#bNote');
@@ -719,8 +770,7 @@ function resetFilters(){
     var first=box.querySelector('.chip[data-v=""]'); if(first)first.classList.add('on');
   });
   var qi=$('#q'); if(qi)qi.value='';
-  ['#mClass','#mLang','#mRegion','#mComp'].forEach(function(id){var el=$(id);if(el)el.value=id==='#mComp'?'mid':''});
-  var me=$('#mExp'); if(me)me.value='0';
+  clearProfile();
   syncFgv(); measureBar(); render();
 }
 $('#bFilter').onclick=function(){
@@ -756,24 +806,65 @@ function unent(s){var d=document.createElement('div');d.innerHTML=s;return d.tex
 function av(c,n){return unent(c.getAttribute(n)||'')}
 $('#q').oninput=function(){state.q=unent(this.value).toLowerCase().trim();render()};
 
+var EDU_KW={
+  highschool:['high school','secondary school','grade 12','diploma'],
+  college:['college','diploma','certificate','cegep'],
+  bachelor:['bachelor','bachelors','undergraduate degree'],
+  master:['master','masters','phd','doctorate','graduate degree']
+};
 function score(c){
   var s=0;
-  var cls=$('#mClass').value, lang=$('#mLang').value, region=$('#mRegion').value;
+  var lvl=$('#mLevel').value, cls=$('#mClass').value, lang=$('#mLang').value;
+  var region=$('#mRegion').value, edu=$('#mEdu').value, typ=$('#mType').value;
   var exp=parseInt($('#mExp').value||'0',10), tol=$('#mComp').value;
-  var ccls=av(c,'data-class'), clang=av(c,'data-lang');
-  var creg=av(c,'data-region'), cexp=parseInt(av(c,'data-exp')||'0',10);
-  var ccomp=av(c,'data-comp');
-  if(cls && ccls && ccls.indexOf(cls)===0)s+=40;
-  if(lang && clang && clang.toLowerCase().indexOf(lang.toLowerCase())>=0)s+=25;
-  if(region && creg && region.toLowerCase()===creg.toLowerCase())s+=20;
-  if(cexp && cexp<=exp)s+=10;
-  if(ccomp){
-    if(tol==='low'&&ccomp==='low')s+=15;
-    else if(tol==='mid'&&ccomp!=='high')s+=10;
-    else if(tol==='high')s+=5;
-    else if(tol==='low'&&ccomp==='high')s-=20;
+  var minSal=parseInt($('#mSalary').value||'0',10);
+  var keys=($('#mKeys').value||'').toLowerCase().split(/[，,、\\s]+/).filter(function(x){return x.length>=2});
+  var text=av(c,'data-text').toLowerCase();
+  var ccls=av(c,'data-class'), clang=av(c,'data-lang'), creg=av(c,'data-region');
+  var clevel=av(c,'data-level'), ccomp=av(c,'data-comp'), cedu=av(c,'data-edu');
+  var csal=parseInt(av(c,'data-salary')||'0',10);
+  var isInv=!!c.querySelector('.tag.inv');
+
+  // 个人情况（官方数据，命中才加）
+  if(lvl&&clevel&&lvl.toLowerCase()===clevel.toLowerCase())s+=25;
+  if(region&&creg&&region.toLowerCase()===creg.toLowerCase())s+=15;
+  if(lang&&clang&&clang.toLowerCase().indexOf(lang.toLowerCase())>=0)s+=15;
+  if(cls&&ccls&&ccls.indexOf(cls)===0)s+=15;
+
+  // 教育与经历（部分职位提供：正文命中关键词或结构化字段才加，缺失不扣分）
+  if(edu){
+    var hit=false;
+    if(cedu&&cedu.toLowerCase().indexOf(edu.toLowerCase())>=0)hit=true;
+    var kws=EDU_KW[edu]||[];
+    for(var i=0;i<kws.length;i++){if(text.indexOf(kws[i])>=0){hit=true;break}}
+    if(hit)s+=10;
   }
-  return s;
+  if(exp>0){
+    var reqY=parseInt(av(c,'data-exp')||'0',10);
+    if(reqY>0&&exp>=reqY)s+=6;
+    // 正文里出现的年限要求（如 "3 years experience"），用户够格也加
+    else if(!reqY){
+      var m=text.match(/(\\d{1,2})\\s*(?:\\+)?\\s*years?\\s+(?:of\\s+)?(?:relevant\\s+)?experience/);
+      if(m&&exp>=parseInt(m[1],10))s+=6;
+    }
+  }
+  if(keys.length){
+    var matched=0;
+    for(var j=0;j<keys.length;j++){if(text.indexOf(keys[j])>=0)matched++}
+    s+=Math.min(20,matched*10);
+  }
+
+  // 求职偏好
+  if(minSal>0){ if(csal>0&&csal>=minSal)s+=15; }
+  if(typ==='inv'&&isInv)s+=10;
+  else if(typ==='poster'&&!isInv)s+=10;
+  if(ccomp){
+    if(tol==='low'&&ccomp==='low')s+=12;
+    else if(tol==='mid'&&ccomp!=='high')s+=8;
+    else if(tol==='high')s+=5;
+    else if(tol==='low'&&ccomp==='high')s-=15;
+  }
+  return Math.max(0,s);
 }
 
 function render(){
@@ -815,10 +906,15 @@ function render(){
 
 $('#bRun').onclick=function(){state.match=true;render()};
 $('#bClear').onclick=function(){
-  $('#mClass').value='';$('#mLang').value='';$('#mRegion').value='';
-  $('#mExp').value='0';$('#mComp').value='mid';
+  clearProfile();
   state.match=false;render();
 };
+function clearProfile(){
+  ['#mLevel','#mClass','#mLang','#mRegion','#mEdu','#mType'].forEach(function(id){var el=$(id);if(el)el.value=''});
+  ['#mExp','#mSalary'].forEach(function(id){var el=$(id);if(el)el.value='0'});
+  var mk=$('#mKeys');if(mk)mk.value='';
+  var mc=$('#mComp');if(mc)mc.value='mid';
+}
 applyLang();
 
 // 数据来源说明：标题后按钮展开/收起
