@@ -515,6 +515,7 @@ background:rgba(255,255,255,.16);color:#fff;white-space:nowrap;font-variant-nume
 background:#1f3a5f;color:#fff;border-radius:10px;padding:12px 14px;font-size:13px;
 line-height:1.6;box-shadow:0 6px 24px rgba(0,0,0,.3)}
 #tip b{color:#ffd479}
+#tip .zh{opacity:.82}
 #tip .x{float:right;cursor:pointer;opacity:.7;margin-left:10px;font-size:16px;line-height:1}
 h1{font-size:21px;margin:4px 0 6px}
 .htitle{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
@@ -952,21 +953,18 @@ if(isStandalone){
     }
     var isWx=/MicroMessenger/i.test(navigator.userAgent);
     var isIos=/iPad|iPhone|iPod/.test(navigator.userAgent);
-    var msg;
+    var en,zh;
     if(isWx){
-      msg=(LANG==='en')
-        ?'To install: tap "···" (top right) → "Open in Browser", then use the browser menu → "Add to Home Screen".'
-        :'要装到桌面：点右上角「···」→「在浏览器中打开」，再用浏览器菜单的「添加到主屏幕」。';
+      en='To install: tap "···" (top right) → "Open in Browser", then use the browser menu → "Add to Home Screen".';
+      zh='要装到桌面：点右上角「···」→「在浏览器中打开」，再用浏览器菜单的「添加到主屏幕」。';
     }else if(isIos){
-      msg=(LANG==='en')
-        ?'In Safari: tap the Share button (bottom) → "Add to Home Screen". Then open from the home icon.'
-        :'用 Safari 打开本页，点底部「分享」→「添加到主屏幕」，再回桌面图标打开。';
+      en='In Safari: tap the Share button (bottom) → "Add to Home Screen". Then open from the home icon.';
+      zh='用 Safari 打开本页，点底部「分享」→「添加到主屏幕」，再回桌面图标打开。';
     }else{
-      msg=(LANG==='en')
-        ?'Use your browser menu → "Add to Home Screen" / "Install app" to put it on your home screen.'
-        :'用浏览器菜单里的「添加到主屏幕 / 安装应用」把它装到桌面。';
+      en='Use your browser menu → "Add to Home Screen" / "Install app" to put it on your home screen.';
+      zh='用浏览器菜单里的「添加到主屏幕 / 安装应用」把它装到桌面。';
     }
-    tipShow(msg);
+    tipShow(en,zh);
   };
   // 首次访问且是 iOS/微信：主动提示一次怎么装（浏览器会自动装时不打扰）
   var ios=/iPad|iPhone|iPod/.test(navigator.userAgent);
@@ -974,18 +972,19 @@ if(isStandalone){
   if((ios||wx)&&!deferredPrompt){
     try{
       if(!localStorage.getItem('govjobs-tip-seen')){
-        var tip=(LANG==='en')
-          ?'Add to home screen for full-screen, subway-friendly access. Tap the <b>安装</b> button above for steps.'
-          :'想装到手机桌面、像 APP 一样全屏打开？点上方蓝色 <b>安装</b> 按钮看步骤。';
-        $('#tipText').innerHTML=tip;
-        $('#tip').style.display='block';
+        tipShow(
+          'Add to home screen for full-screen, subway-friendly access. Tap the <b>Install</b> button above for steps.',
+          '想装到手机桌面、像 APP 一样全屏打开？点上方蓝色 <b>安装</b> 按钮看步骤。'
+        );
         localStorage.setItem('govjobs-tip-seen','1');
       }
     }catch(err){}
   }
 }
-function tipShow(msg){
-  $('#tipText').textContent=msg; $('#tip').style.display='block';
+function tipShow(en,zh){
+  // 英文在上、中文在下；两种语言始终同时显示，不随语言按钮切换
+  $('#tipText').innerHTML='<div>'+en+'</div>'+(zh?'<div class="zh">'+zh+'</div>':'');
+  $('#tip').style.display='block';
 }
 var tx=$('#tipX'); if(tx) tx.onclick=function(){$('#tip').style.display='none'};
 })();
